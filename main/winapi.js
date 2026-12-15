@@ -1,0 +1,172 @@
+'use strict';
+/*
+ * Windows API köprüsü (koffi ile, yerel modül derlemeden).
+ * Yalnızca Windows'ta yüklenir; diğer sistemlerde tüm işlevler zararsız boş işlem olur.
+ *
+ * Yaptıkları:
+ *  - Masaüstü simgelerini (SysListView32 "FolderView") gizle / geri göster.
+ *    Bu, Windows'un ayarlarını DEĞİŞTİRMEZ: sadece o pencereyi görünmez yapar.
+ *    Explorer yeniden başlarsa ya da uygulama kapanırsa simgeler zaten geri gelir.
+ *  - Su penceresini masaüstü katmanına yerleştir: sahibi masaüstü penceresi yapılır
+ *    (Win+D ile kaybolmaz), Z sırasında en altta tutulur (diğer pencerelerin önüne çıkmaz).
+ *  - Dosyanın gizli/sistem özniteliğini oku.
+ */
+const isWin = process.platform === 'win32';
+
+let api = null;
+function load() {
+  if (api || !isWin) return api;
+  try {
+    const koffi = require('koffi');
+    const user32 = koffi.load('user32.dll');
+    const kernel32 = koffi.load('kernel32.dll');
+    api = {
+      koffi,
+      FindWindowW: user32.func('intptr_t __stdcall FindWindowW(str16 cls, str16 title)'),
+      FindWindowExW: user32.func('intptr_t __stdcall FindWindowExW(intptr_t parent, intptr_t after, str16 cls, str16 title)'),
+      ShowWindow: user32.func('bool __stdcall ShowWindow(intptr_t hwnd, int cmd)'),
+      IsWindowVisible: user32.func('bool __stdcall IsWindowVisible(intptr_t hwnd)'),
+      IsWindow: user32.func('bool __stdcall IsWindow(intptr_t hwnd)'),
+      GetAncestor: user32.func('intptr_t __stdcall GetAncestor(intptr_t hwnd, uint32_t flags)'),
+      GetWindow: user32.func('intptr_t __stdcall GetWindow(intptr_t hwnd, uint32_t cmd)'),
+      SetWindowLongPtrW: user32.func('intptr_t __stdcall SetWindowLongPtrW(intptr_t hwnd, int index, intptr_t value)'),
+      SetWindowPos: user32.func('bool __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int cx, int cy, uint32_t flags)'),
+      GetFileAttributesW: kernel32.func('uint32_t __stdcall GetFileAttributesW(str16 path)'),
+      ReadMem: kernel32.func('RtlMoveMemory', 'void', ['void *', 'intptr_t', 'size_t']),
+      WriteMem: kernel32.func('RtlMoveMemory', 'void', ['intptr_t', 'void *', 'size_t'])
+    };
+  } catch (e) {
+    console.error('[winapi] koffi yüklenemedi:', e);
+    api = null;
+  }
+  return api;
+}
+
+const SW_HIDE = 0, SW_SHOW = 5;
+const GA_ROOT = 2, GW_OWNER = 4;
+const GWLP_HWNDPARENT = -8;
+const HWND_BOTTOM = 1;
+const SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200;
+
+/** Masaüstündeki simge görünümünü bulur. {host, defView, listView} (0 = bulunamadı) */
+function findDesktop() {
+  const a = load();
+  if (!a) return { host: 0, defView: 0, listView: 0 };
+  let defView = 0;
+  const progman = a.FindWindowW('Progman', null);
+  if (progman) defView = a.FindWindowExW(progman, 0, 'SHELLDLL_DefView', null);
+  if (!defView) {
+    // Duvar kâğıdı motorları ya da slayt gösterisi varken simgeler bir WorkerW içinde olur
+    let w = 0;
+    for (let guard = 0; guard < 200; guard++) {
+      w = a.FindWindowExW(0, w, 'WorkerW', null);
+      if (!w) break;
+      defView = a.FindWindowExW(w, 0, 'SHELLDLL_DefView', null);
+      if (defView) break;
+    }
+  }
+  const listView = defView ? a.FindWindowExW(defView, 0, 'SysListView32', null) : 0;
+  const host = defView ? a.GetAncestor(defView, GA_ROOT) : progman;
+  return { host: host || 0, defView: defView || 0, listView: listView || 0 };
+}
+
+function iconsVisible() {
+  const a = load();
+  if (!a) return true;
+  const { listView } = findDesktop();
+  return listView ? !!a.IsWindowVisible(listView) : true;
+}
+
+function setIconsVisible(show) {
+  const a = load();
+  if (!a) return false;
+  const { listView } = findDesktop();
+  if (!listView) return false;
+  a.ShowWindow(listView, show ? SW_SHOW : SW_HIDE);
+  return true;
+}
+
+function hwndOf(win) {
+  const b = win.getNativeWindowHandle();
+  return b.length >= 8 ? Number(b.readBigUInt64LE(0)) : b.readUInt32LE(0);
+}
+
+/**
+ * Pencereyi masaüstü katmanına bağlar. Başarısız olursa false döner (o zaman normal pencere kalır).
+ */
+function attachToDesktop(win) {
+  const a = load();
+  if (!a) return false;
+  const { host } = findDesktop();
+  if (!host || !a.IsWindow(host)) return false;
+  const me = hwndOf(win);
+  a.SetWindowLongPtrW(me, GWLP_HWNDPARENT, host);
+  if (a.GetWindow(me, GW_OWNER) !== host) return false;
+  pushToBottom(win);
+  return host;
+}
+
+function ownerOf(win) {
+  const a = load();
+  if (!a) return 0;
+  return a.GetWindow(hwndOf(win), GW_OWNER);
+}
+
+function isAlive(hwnd) {
+  const a = load();
+  return !!(a && hwnd && a.IsWindow(hwnd));
+}
+
+function pushToBottom(win) {
+  const a = load();
+  if (!a) return;
+  a.SetWindowPos(hwndOf(win), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
+/**
+ * Pencereye tıklanınca öne fırlamasın: WM_WINDOWPOSCHANGING sırasında Z sırasını en alta sabitler.
+ * allowFront() true dönerse (kullanıcı tepsiden "öne getir" dediyse) dokunmaz.
+ */
+function keepAtBottom(win, allowFront) {
+  const a = load();
+  if (!a) return;
+  const WM_WINDOWPOSCHANGING = 0x0046;
+  const buf = Buffer.alloc(40);
+  win.hookWindowMessage(WM_WINDOWPOSCHANGING, (wParam, lParam) => {
+    try {
+      if (allowFront()) return;
+      const addr = Number(lParam.readBigUInt64LE(0));
+      if (!addr) return;
+      a.ReadMem(buf, addr, 40);
+      let flags = buf.readUInt32LE(32);
+      if (flags & SWP_NOZORDER) return;
+      buf.writeBigUInt64LE(BigInt(HWND_BOTTOM), 8); // hwndInsertAfter
+      flags |= SWP_NOOWNERZORDER;
+      buf.writeUInt32LE(flags >>> 0, 32);
+      a.WriteMem(addr, buf, 40);
+    } catch (e) { /* sessiz */ }
+  });
+}
+
+function bringFront(win) {
+  const a = load();
+  if (!a) { win.show(); win.focus(); return; }
+  const HWND_TOP = 0;
+  a.SetWindowPos(hwndOf(win), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+  win.focus();
+}
+
+const FILE_ATTRIBUTE_HIDDEN = 0x2, FILE_ATTRIBUTE_SYSTEM = 0x4;
+/** {hidden, system} — Windows dışında ad "." ile başlıyorsa gizli sayılır. */
+function attrs(fullPath, name) {
+  const a = load();
+  if (!a) return { hidden: name.startsWith('.'), system: false };
+  const v = a.GetFileAttributesW(fullPath);
+  if (v === 0xFFFFFFFF) return { hidden: false, system: false };
+  return { hidden: !!(v & FILE_ATTRIBUTE_HIDDEN), system: !!(v & FILE_ATTRIBUTE_SYSTEM) };
+}
+
+module.exports = {
+  isWin, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
+  attachToDesktop, ownerOf, isAlive, pushToBottom, keepAtBottom, bringFront, attrs, hwndOf
+};
