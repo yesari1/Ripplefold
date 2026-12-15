@@ -251,7 +251,7 @@ async function iconPNG(kind, p) {
   let img = null;
   // Windows: ask the shell for the exact icon Explorer shows (shortcuts, Steam .url games, apps, drives …)
   if (isWin && kind === 'icon') {
-    const r = SH.shellIcon(p, 96);
+    const r = await workerIcon(p, 96);
     if (r) { try { img = nativeImage.createFromBitmap(r.bgra, { width: r.width, height: r.height }); } catch { img = null; } }
   }
   if ((!img || img.isEmpty()) && (isWin || process.platform === 'darwin')) {
@@ -265,6 +265,33 @@ async function iconPNG(kind, p) {
   if (iconCache.size > 1500) iconCache.delete(iconCache.keys().next().value);
   iconCache.set(key, png);
   return png;
+}
+
+/* Icon worker: shell icons are extracted on a separate thread; a stuck request restarts it. */
+let iw = null, iwSeq = 0, iwFail = 0;
+const iwPend = new Map();
+function iconWorker() {
+  if (iw || iwFail > 3) return iw;
+  try {
+    const { Worker } = require('worker_threads');
+    const file = path.join(__dirname, 'iconworker.js').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+    iw = new Worker(file);
+    iw.on('message', m => { const r = iwPend.get(m.id); if (r) { iwPend.delete(m.id); clearTimeout(r.t); r.res(m.buf ? { width: m.w, height: m.h, bgra: Buffer.from(m.buf.buffer || m.buf, m.buf.byteOffset || 0, m.buf.byteLength || m.buf.length) } : null); } });
+    const dead = () => { iw = null; iwFail++; for (const r of iwPend.values()) { clearTimeout(r.t); r.res(undefined); } iwPend.clear(); };
+    iw.on('error', e => { console.error('[icons] worker error', e); dead(); });
+    iw.on('exit', () => { if (iw) dead(); });
+  } catch (e) { console.error('[icons] no worker', e); iw = null; iwFail = 99; }
+  return iw;
+}
+function workerIcon(p, size) {
+  const w = iconWorker();
+  if (!w) return Promise.resolve(SH.shellIcon(p, size));
+  return new Promise(res => {
+    const id = ++iwSeq;
+    const t = setTimeout(() => { iwPend.delete(id); res(null); try { const old = iw; iw = null; old && old.terminate(); } catch { /* */ } }, 6000);
+    iwPend.set(id, { res, t });
+    w.postMessage({ id, p, size });
+  }).then(r => r === undefined ? null : r);
 }
 
 /* ---------- IPC ---------- */
