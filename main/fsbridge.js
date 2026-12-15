@@ -308,8 +308,39 @@ function watch(paths) {
   return true;
 }
 
+/* Async listing: stats run in parallel off the UI path, so slow places (Google Drive, network, big folders)
+   never freeze the app. */
+async function listA(dir) {
+  const ents = await fs.promises.readdir(dir, { withFileTypes: true });
+  const out = new Array(ents.length);
+  let i = 0;
+  async function worker() {
+    while (i < ents.length) {
+      const k = i++, d = ents[k], full = path.join(dir, d.name);
+      let st = null;
+      try { st = await fs.promises.stat(full); } catch { try { st = await fs.promises.lstat(full); } catch { st = null; } }
+      if (!st) continue;
+      const at = win.attrs(full, d.name);
+      const e = { name: d.name, path: full, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtime: st.mtimeMs, hidden: at.hidden || at.system };
+      if (!e.dir && isWin && d.name.toLowerCase().endsWith('.lnk')) {
+        try {
+          const l = shell.readShortcutLink(full);
+          if (l && l.target) {
+            e.link = l.target;
+            try { e.linkDir = (await fs.promises.stat(l.target)).isDirectory(); } catch { e.linkDir = false; e.linkBroken = true; }
+          }
+        } catch { /* unreadable shortcut: opens like a file */ }
+      }
+      out[k] = e;
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(32, ents.length) }, worker));
+  return out.filter(Boolean);
+}
+
 const SYNC = { list, listRoot, drives, binList, exists, desktopDir, publicDesktopDir, binDir: () => binDir() };
 const ASYNC = {
+  listA, listRoot: async () => listRoot(), drives: async () => drives(), binList: async () => binList(),
   move, copy, mkdir, trash, removePermanent, shortcut, zip, unzip, open, openWith, showInFolder, openThisPC,
   binRestoreItem, binRestoreOrig, binPurge, dirStats, search, watch
 };

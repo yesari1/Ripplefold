@@ -1,7 +1,7 @@
 {
   "name": "ripplefold",
   "productName": "Ripplefold",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A water-surface desktop: your desktop folders as drops, on top of your own wallpaper. Fully reversible.",
   "main": "main/main.js",
   "author": "Yunus",
@@ -39,7 +39,9 @@
       "!node_modules/koffi/doc/**"
     ],
     "asarUnpack": [
-      "node_modules/koffi/**"
+      "node_modules/koffi/**",
+      "main/iconworker.js",
+      "main/shell.js"
     ],
     "win": {
       "target": [
