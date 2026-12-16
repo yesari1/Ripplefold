@@ -77,8 +77,36 @@ function bitmapToBGRA(a, hbm) {
   return { width: w, height: h, bgra: bits };
 }
 
+/* Items that only carry a small icon (many Steam/Epic game shortcuts) come back at large sizes as a
+   tiny 32px picture inside a thin frame. Detect that: a mostly-empty bitmap whose edge is a drawn line. */
+function framedSmall(r) {
+  const { width: w, height: h, bgra: b } = r;
+  if (w < 64) return false;
+  const A = (x, y) => b[(y * w + x) * 4 + 3];
+  let edge = 0, edgeN = 0;
+  for (let i = 0; i < w; i++) for (const y of [0, 1, h - 2, h - 1]) { edgeN++; if (A(i, y) > 10) edge++; }
+  let mid = 0, midN = 0;
+  const q = Math.floor(w * 0.12);
+  for (let y = q; y < h - q; y += 2) for (let x = q; x < w - q; x += 2) { midN++; if (A(x, y) > 40) mid++; }
+  // a frame: (almost) every edge pixel drawn, but little inside it
+  if (edge / edgeN > 0.45 && mid / midN < 0.35) return true;
+  // or: the picture only fills a small square in the middle
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (A(x, y) > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 >= 0 && (x1 - x0) < w * 0.45 && (y1 - y0) < h * 0.45;
+}
+
 /** The icon Explorer shows for this item, as raw BGRA pixels (null on failure). */
 function shellIcon(fullPath, size = 96, thumbnail = false) {
+  const r = shellIconRaw(fullPath, size, thumbnail);
+  if (r && !thumbnail && size > 48 && framedSmall(r)) {
+    // ask for the small icon itself; it is scaled up smoothly afterwards
+    const s = shellIconRaw(fullPath, 48, false);
+    if (s) { s.small = true; return s; }
+  }
+  return r;
+}
+function shellIconRaw(fullPath, size = 96, thumbnail = false) {
   const a = load();
   if (!a) return null;
   const k = a.koffi;

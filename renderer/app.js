@@ -329,17 +329,20 @@ function trailNext(){
 /* ---- gezinme ---- */
 function fresh(){sel.clear();kf=-1;hov=null}
 function openRoot(x,y){
-  fresh();stack=[ROOT];act=build(ROOT,'enter');cur.x=x;cur.y=y;aim(x,y);
-  reflow(act.el);act.el.className='layer';splash(x,y,1);ui();
+  fresh();stack=[ROOT];act=build(ROOT,'enter');aim(x,y);cur.x=tgt.x;cur.y=tgt.y;
+  reflow(act.el);act.el.className='layer';splash(cur.x,cur.y,1);ui();
 }
-function setStack(path,k=.7,keepCenter){
+function setStack(path,k=.7,keepCenter,snap){
   const last=path[path.length-1];
-  if(last&&last.dir&&!last._k&&!last.search){const tk=++navTok;busy(true);fetchKids(last).then(()=>{busy(false);if(tk===navTok)setStack(path,k,keepCenter)});return}
+  if(last&&last.dir&&!last._k&&!last.search){const tk=++navTok,P=F;busy(true);fetchKids(last).then(()=>{busy(false);if(tk===navTok){const f0=F;stash();use(P);setStack(path,k,keepCenter,snap);stash();use(f0)}});return}
   const was=!!act;
   drop(act,'sink');drop(gho,'far');act=gho=null;fresh();stack=path;
   if(!path.length){ui();poolClosed();return}
   if(!was&&!keepCenter){cur.x=tgt.x=W/2;cur.y=tgt.y=H/2}
-  act=build(path[path.length-1],'enter');aim(tgt.x,tgt.y);reflow(act.el);act.el.className='layer';
+  act=build(path[path.length-1],'enter');aim(tgt.x,tgt.y);
+  /* a new drop opens where it will stay (pushed in from the edges, away from other drops), and its ring starts from its own center */
+  if(snap){relax(F);cur.x=tgt.x;cur.y=tgt.y}
+  reflow(act.el);act.el.className='layer';
   if(path.length>1){gho=build(path[path.length-2],'far');reflow(gho.el);gho.el.className='layer ghost'}
   splash(cur.x,cur.y,k);ui();
 }
@@ -402,7 +405,7 @@ function openPoolAt(x,y,path){
   hideMenu();hidePeek();
   hov=null;coreText();stash();const p=newPool();p.cur.x=p.tgt.x=x;p.cur.y=p.tgt.y=y;p.s=.35;
   if(F){F.away=false;F.el.classList.remove('away')}
-  use(p);markDims();setStack(path,.9,true);noteTrail();relax(p);
+  use(p);markDims();setStack(path,.9,true,true);noteTrail();
 }
 function focusPool(p){
   if(!p||p===F)return;
@@ -418,7 +421,9 @@ function poolClosed(){
   pools.splice(pools.indexOf(p),1);setTimeout(()=>el.remove(),520);
   let best=pools[0],bd=1e9;
   for(const q of pools){const dd=Math.hypot(q.cur.x-p.cur.x,q.cur.y-p.cur.y)-(q.act?1e4:0);if(dd<bd){bd=dd;best=q}}
-  F=null;use(best);markDims();aim(tgt.x,tgt.y);ui();
+  F=null;use(best);markDims();aim(tgt.x,tgt.y);
+  if(act){const over=Math.hypot(mouse.x-cur.x,mouse.y-cur.y)<fullR()*1.03;F.away=!over;F.el.classList.toggle('away',!over)}
+  ui();
 }
 function relax(pin){
   const open=openPools();if(open.length<2)return;
@@ -1155,6 +1160,17 @@ function onFsChange(p){
   if(n&&n._k)fetchKids(n);
 }
 su.on('fs-changed',onFsChange);
+/* a drop handed over from another monitor */
+su.on('adopt',(key,x,y)=>{
+  let path=null;
+  if(key==='::root')path=[ROOT];else if(key==='::trash')path=[TRASH];
+  else if(key==='::pc'){const pc=ROOT.kids.find(k=>k.virt==='pc');if(pc)path=[ROOT,pc]}
+  else{const n=nodeForPath(key);if(n&&n.dir)path=pathOf(n)}
+  if(!path)return;
+  if(!act&&!openPools().length){F.cur.x=F.tgt.x=x;F.cur.y=F.tgt.y=y;setStack(path,.9,true,true)}
+  else openPoolAt(x,y,path);
+  F.free=true;aim(x,y);cur.x=tgt.x;cur.y=tgt.y;
+});
 const closeView=()=>VB.classList.remove('on');
 $('#vClose').onclick=closeView;
 VB.onclick=e=>{if(e.target===VB)closeView()};
@@ -1335,17 +1351,22 @@ addEventListener('pointermove',e=>{
     else if(now-springT>700){spring=null;markTarget(null);enter(t.node)}
   }else spring=null;
 });
-function endMover(){
+function endMover(e){
   const m=mover;mover=null;core.classList.remove('grab');clickLock=performance.now()+250;
   if(!m)return;
   if(!m.moved){if(carry)paste();return}
+  /* released on another monitor: the drop moves to that screen */
+  if(e&&(e.clientX<0||e.clientY<0||e.clientX>=W||e.clientY>=H)&&!srch&&act&&!act.node.search){
+    const n=act.node,key=n===ROOT?'::root':n===TRASH?'::trash':n.virt==='pc'?'::pc':fsPath(n);
+    if(key){const P=F;su.call('handoff',key,e.screenX,e.screenY).then(ok=>{if(ok&&ok.v){const f0=F;stash();use(P);closeAll();stash();if(pools.includes(f0))use(f0)}else{withPool(P,()=>{aim(tgt.x,tgt.y)})}});return}
+  }
   relax(F);ripple(cur.x,cur.y,.35,150,1.4);
 }
 addEventListener('pointercancel',()=>{if(mover)endMover();if(lasso){endLasso();coreText()}swipe=null;press=null});
 addEventListener('pointerup',e=>{
   press=null;
   const x=e.clientX,y=e.clientY;
-  if(mover){endMover();return}
+  if(mover){endMover(e);return}
   if(swipe){
     const sw=swipe,dx=x-sw.x,dy=y-sw.y;swipe=null;
     if(Math.abs(dy)>60&&Math.abs(dy)>Math.abs(dx)*1.4&&performance.now()-sw.t<900){clickLock=performance.now()+300;wheelStep(Math.sign(dy),sw.x,sw.y);return}
