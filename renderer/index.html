@@ -34,12 +34,12 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--amber);outline-
 .pool{position:fixed;left:0;top:0;width:0;height:0;z-index:3}
 .pool.dim{z-index:2}
 .pool.dim .layer.ghost,.pool.dim .wheel,.pool.away .wheel{opacity:0!important;pointer-events:none}
-/* out of focus: only the folder name stays readable, items fade and shrink into the water */
-.pool.dim .layer:not(.ghost) .it,.pool.away .layer:not(.ghost) .it{opacity:.07;transform:scale(calc(var(--sz,1)*.42))}
+/* out of focus (cursor away or another drop focused, same look): the drop draws its rings in, items fade back; the folder name stays readable */
+.pool.dim .layer:not(.ghost) .it,.pool.away .layer:not(.ghost) .it{opacity:.3;transform:scale(calc(var(--sz,1)*1.1))}
 .core span{transition:opacity .4s}
 .pool.dim .core span,.pool.away .core span{opacity:0}
+.pool.dim .core.on,.pool.away .core.on{transform:scale(1.3)}
 .pool.dim .core,.pool.away .core{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.1),0 10px 26px rgba(0,0,0,.2)}
-body.gapcur{cursor:crosshair}
 .core.sweep{box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 0 0 1.5px rgba(150,225,250,.7),0 0 40px rgba(150,225,250,.3)}
 .it.pager .lb{color:var(--amber);font-weight:600}
 .layer{position:absolute;left:0;top:0;width:0;height:0;will-change:transform,opacity;transform:scale(var(--fit,1));opacity:1;transition:transform .45s cubic-bezier(.2,.8,.2,1),opacity .4s,filter .4s}

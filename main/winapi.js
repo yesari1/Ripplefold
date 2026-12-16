@@ -172,7 +172,7 @@ function attrs(fullPath, name) {
 }
 
 /** True when the mouse is over another program's window (not ours, not the desktop behind us). */
-function foreignAtCursor(win) {
+function foreignAtCursor(win, own) {
   const a = load();
   if (!a || !win || win.isDestroyed()) return false;
   const pt = {};
@@ -180,7 +180,7 @@ function foreignAtCursor(win) {
   const h = a.WindowFromPoint(pt);
   if (!h) return false;
   const root = a.GetAncestor(h, GA_ROOT);
-  if (!root || root === hwndOf(win)) return false;
+  if (!root || root === hwndOf(win) || (own || []).some(w => !w.isDestroyed() && hwndOf(w) === root)) return false;
   const buf = Buffer.alloc(128);
   const n = a.GetClassNameW(root, buf, 64);
   const cls = buf.toString('utf16le', 0, n * 2);

@@ -108,17 +108,16 @@ function applyAutostart(on) {
 }
 
 /* ---------- pencere ---------- */
-let win = null, tray = null, quitting = false, allowFront = false, guardT = 0, ownerHwnd = 0, layerOk = false;
+let tray = null, quitting = false, allowFront = false, guardT = 0;
+/* One water window per monitor: every screen gets its own drops. */
+const wins = new Map(); // display id -> { w, owner, layerOk }
+const allWins = () => [...wins.values()].map(e => e.w).filter(w => w && !w.isDestroyed());
+const winOf = wc => BrowserWindow.fromWebContents(wc);
 
-function boundsFor() {
-  const d = screen.getPrimaryDisplay();
-  return d.workArea;
-}
-
-function createWindow() {
+function createWindow(d) {
   const desktop = S.mode === 'desktop' && isWin;
-  const b = boundsFor();
-  const w = win = new BrowserWindow({
+  const b = d.workArea, primary = d.id === screen.getPrimaryDisplay().id;
+  const w = new BrowserWindow({
     x: b.x, y: b.y, width: b.width, height: b.height,
     frame: !desktop, resizable: !desktop, movable: !desktop, minimizable: !desktop, maximizable: !desktop,
     fullscreenable: false, skipTaskbar: desktop, show: false,
@@ -127,6 +126,8 @@ function createWindow() {
     title: 'Ripplefold', icon: path.join(__dirname, '..', 'assets', 'icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
+  const ent = { w, owner: 0, layerOk: false };
+  wins.set(d.id, ent);
   w.removeMenu();
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', e => e.preventDefault());
@@ -136,57 +137,77 @@ function createWindow() {
   w.on('query-session-end', () => { quitting = true; restoreNativeIcons(); });
   w.on('session-end', () => { quitting = true; restoreNativeIcons(); });
   w.on('closed', () => {
-    if (win !== w) return;
-    win = null;
-    if (!quitting && S.enabled) setTimeout(() => { if (!win && S.enabled && !quitting) enable(); }, 800);
+    if (wins.get(d.id) !== ent) return;
+    wins.delete(d.id);
+    if (!quitting && S.enabled) setTimeout(() => { if (S.enabled && !quitting) syncWindows(); }, 800);
   });
   if (desktop) {
     w.on('minimize', () => { w.restore(); });
-    w.on('blur', () => { if (allowFront) { allowFront = false; W.pushToBottom(w); } });
-  } else w.maximize();
+    w.on('blur', () => { if (allowFront) { allowFront = false; for (const x of allWins()) W.pushToBottom(x); } });
+  } else if (primary) w.maximize();
 
   w.once('ready-to-show', () => {
-    if (w.isDestroyed() || win !== w) return;
+    if (w.isDestroyed() || wins.get(d.id) !== ent) return;
     if (desktop) {
       w.showInactive();
-      ownerHwnd = W.attachToDesktop(w);
-      layerOk = !!ownerHwnd;
-      if (layerOk) W.keepAtBottom(w, () => allowFront);
+      w.setBounds(b); // a window on a monitor with another scale settles here
+      ent.owner = W.attachToDesktop(w);
+      ent.layerOk = !!ent.owner;
+      if (ent.layerOk) W.keepAtBottom(w, () => allowFront);
       else console.warn('[layer] could not attach to the desktop, running as a normal window');
       broadcast();
     } else w.show();
   });
-  w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { query: { primary: primary ? '1' : '0' } });
+}
+
+/* open a window on every monitor, close the ones whose monitor is gone */
+function syncWindows() {
+  if (!S.enabled || quitting) return;
+  const ds = S.mode === 'desktop' && isWin ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
+  const ids = new Set(ds.map(d => d.id));
+  for (const [id, e] of wins) if (!ids.has(id)) { wins.delete(id); quitting = true; try { e.w.destroy(); } catch { /* */ } quitting = false; }
+  for (const d of ds) if (!wins.has(d.id)) createWindow(d);
 }
 
 function guard() {
-  if (!isWin || !win || win.isDestroyed() || !S.enabled) return;
-  // Explorer yeniden başladıysa: yeniden bağlan, simgeleri yeniden gizle
-  if (S.mode === 'desktop' && (!ownerHwnd || !W.isAlive(ownerHwnd) || W.ownerOf(win) !== ownerHwnd)) {
-    ownerHwnd = W.attachToDesktop(win);
-    if (ownerHwnd && !layerOk) { layerOk = true; W.keepAtBottom(win, () => allowFront); }
-  }
+  if (!isWin || !S.enabled) return;
+  syncWindows();
   if (S.iconsHiddenByUs && W.iconsVisible()) W.setIconsVisible(false);
-  const b = boundsFor(), cb = win.getBounds();
-  if (S.mode === 'desktop' && (b.x !== cb.x || b.y !== cb.y || b.width !== cb.width || b.height !== cb.height)) win.setBounds(b);
+  for (const d of screen.getAllDisplays()) {
+    const e = wins.get(d.id);
+    if (!e || e.w.isDestroyed()) continue;
+    // Explorer yeniden başladıysa: yeniden bağlan
+    if (S.mode === 'desktop' && (!e.owner || !W.isAlive(e.owner) || W.ownerOf(e.w) !== e.owner)) {
+      e.owner = W.attachToDesktop(e.w);
+      if (e.owner && !e.layerOk) { e.layerOk = true; W.keepAtBottom(e.w, () => allowFront); }
+    }
+    const b = d.workArea, cb = e.w.getBounds();
+    if (S.mode === 'desktop' && (b.x !== cb.x || b.y !== cb.y || b.width !== cb.width || b.height !== cb.height)) e.w.setBounds(b);
+  }
 }
 
 function enable() {
   S.enabled = true; saveState();
   hideNativeIcons();
   startWatchdog();
-  if (!win) createWindow();
-  else if (!win.isVisible()) win.showInactive();
+  syncWindows();
+  for (const w of allWins()) if (!w.isVisible()) w.showInactive();
   clearInterval(guardT); guardT = setInterval(guard, 3000);
   applyAutostart(S.autostart);
   updateTray();
   broadcast();
 }
 
+function closeAllWindows() {
+  const list = [...wins.values()]; wins.clear();
+  for (const e of list) try { e.w.destroy(); } catch { /* */ }
+}
+
 function disable() {
   S.enabled = false; saveState();
   clearInterval(guardT);
-  if (win) { const w = win; win = null; w.destroy(); }
+  closeAllWindows();
   restoreNativeIcons();
   applyAutostart(false);
   updateTray();
@@ -196,22 +217,22 @@ function quitApp() {
   quitting = true;
   clearInterval(guardT);
   restoreNativeIcons();
-  if (win) { win.destroy(); win = null; }
+  closeAllWindows();
   app.quit();
 }
 
 function bringFront() {
   if (!S.enabled) { enable(); return; }
-  if (!win) return;
+  const ws = allWins(); if (!ws.length) return;
   allowFront = true;
-  W.bringFront(win);
+  for (const w of ws) W.bringFront(w);
 }
 
 function broadcast() {
-  if (win && !win.isDestroyed()) win.webContents.send('sys-state', sysState());
+  for (const w of allWins()) w.webContents.send('sys-state', sysState());
 }
 function sysState() {
-  return { enabled: S.enabled, autostart: S.autostart, mode: S.mode, isWin, packaged: app.isPackaged, layerOk, version: app.getVersion() };
+  return { enabled: S.enabled, autostart: S.autostart, mode: S.mode, isWin, packaged: app.isPackaged, layerOk: [...wins.values()].every(e => e.layerOk), version: app.getVersion() };
 }
 
 /* ---------- tepsi simgesi ---------- */
@@ -233,8 +254,8 @@ function updateTray() {
 function restartWindow() {
   updateTray();
   if (!S.enabled) return;
-  if (win) { const w = win; win = null; ownerHwnd = 0; layerOk = false; quitting = true; w.destroy(); quitting = false; }
-  createWindow();
+  quitting = true; closeAllWindows(); quitting = false;
+  syncWindows();
 }
 function createTray() {
   const img = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'tray.png'));
@@ -303,7 +324,8 @@ function setupIpc() {
     } catch (err) { e.returnValue = { ok: false, err: FS.errMsg(err), code: err && err.code }; }
   });
   ipcMain.handle('fs', async (_e, op, ...args) => {
-    if (op === 'foreignAt') return { ok: true, v: W.foreignAtCursor(win) };
+    const win = winOf(_e.sender);
+    if (op === 'foreignAt') return { ok: true, v: W.foreignAtCursor(win, allWins()) };
     if (op === 'dragOut') {
       // hand the files to a real Windows drag, so they can be dropped into Explorer, mail, browsers…
       const files = [].concat(args[0] || []).filter(p => typeof p === 'string' && fs.existsSync(p));
@@ -326,7 +348,7 @@ function setupIpc() {
     if (op === 'autostart') { S.autostart = !!arg; saveState(); if (S.enabled) applyAutostart(S.autostart); updateTray(); return sysState(); }
     return null;
   });
-  FS.setNotifier(p => { if (win && !win.isDestroyed()) win.webContents.send('fs-changed', p); });
+  FS.setNotifier(p => { for (const w of allWins()) w.webContents.send('fs-changed', p); });
 }
 
 /* ---------- yaşam döngüsü ---------- */
@@ -359,5 +381,7 @@ app.whenReady().then(() => {
   setupIpc();
   createTray();
   screen.on('display-metrics-changed', () => guard());
+  screen.on('display-added', () => setTimeout(guard, 400));
+  screen.on('display-removed', () => setTimeout(guard, 400));
   if (S.enabled) enable(); else applyAutostart(false);
 });
