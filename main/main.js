@@ -274,6 +274,7 @@ async function iconPNG(kind, p) {
   if (isWin && kind === 'icon') {
     const r = await workerIcon(p, 96);
     if (r) { try { img = nativeImage.createFromBitmap(r.bgra, { width: r.width, height: r.height }); } catch { img = null; } }
+    if (img && !img.isEmpty() && img.getSize().width < 80) img = img.resize({ width: 96, height: 96, quality: 'best' });
   }
   if ((!img || img.isEmpty()) && (isWin || process.platform === 'darwin')) {
     try { img = await nativeImage.createThumbnailFromPath(p, { width: kind === 'thumb' ? 192 : 96, height: kind === 'thumb' ? 192 : 96 }); } catch { img = null; }
@@ -326,6 +327,17 @@ function setupIpc() {
   ipcMain.handle('fs', async (_e, op, ...args) => {
     const win = winOf(_e.sender);
     if (op === 'foreignAt') return { ok: true, v: W.foreignAtCursor(win, allWins()) };
+    if (op === 'handoff') {
+      // a drop dragged off its screen: give it to the window of the monitor under the release point
+      const [key, sx, sy] = args;
+      if (!win || typeof key !== 'string') return { ok: true, v: false };
+      const p = isWin ? screen.getCursorScreenPoint() : { x: Math.round(sx), y: Math.round(sy) };
+      const d = screen.getDisplayNearestPoint(p), e = wins.get(d.id);
+      if (!e || e.w.isDestroyed() || e.w === win) return { ok: true, v: false };
+      const b = e.w.getBounds();
+      e.w.webContents.send('adopt', key, p.x - b.x, p.y - b.y);
+      return { ok: true, v: true };
+    }
     if (op === 'dragOut') {
       // hand the files to a real Windows drag, so they can be dropped into Explorer, mail, browsers…
       const files = [].concat(args[0] || []).filter(p => typeof p === 'string' && fs.existsSync(p));

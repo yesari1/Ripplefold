@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-const CH = ['fs-changed', 'sys-state'];
+const CH = ['fs-changed', 'sys-state', 'adopt'];
 contextBridge.exposeInMainWorld('su', {
   sync: (op, ...a) => ipcRenderer.sendSync('fs-sync', op, ...a),
   call: (op, ...a) => ipcRenderer.invoke('fs', op, ...a),
