@@ -126,7 +126,7 @@ function createWindow(d) {
     title: 'Ripplefold', icon: path.join(__dirname, '..', 'assets', 'icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
-  const ent = { w, owner: 0, layerOk: false };
+  const ent = { w, owner: 0, layerOk: false, id: d.id };
   wins.set(d.id, ent);
   w.removeMenu();
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -150,7 +150,7 @@ function createWindow(d) {
     if (w.isDestroyed() || wins.get(d.id) !== ent) return;
     if (desktop) {
       w.showInactive();
-      w.setBounds(b); // a window on a monitor with another scale settles here
+      placeOn(w, d);
       ent.owner = W.attachToDesktop(w);
       ent.layerOk = !!ent.owner;
       if (ent.layerOk) W.keepAtBottom(w, () => allowFront);
@@ -161,6 +161,17 @@ function createWindow(d) {
   w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { query: { primary: primary ? '1' : '0' } });
 }
 
+/* put a water window exactly over its monitor's work area, in physical pixels */
+function physArea(d) {
+  if (!isWin) return d.workArea;
+  try { return screen.dipToScreenRect(null, d.workArea); } catch { return d.workArea; }
+}
+function placeOn(w, d) {
+  if (!isWin) { w.setBounds(d.workArea); return; }
+  const want = physArea(d), cur = W.getRect(w);
+  if (!cur || cur.x !== want.x || cur.y !== want.y || cur.width !== want.width || cur.height !== want.height) W.setRect(w, want);
+}
+const displayOf = id => screen.getAllDisplays().find(d => d.id === id) || screen.getPrimaryDisplay();
 /* open a window on every monitor, close the ones whose monitor is gone */
 function syncWindows() {
   if (!S.enabled || quitting) return;
@@ -183,8 +194,7 @@ function guard() {
       e.owner = W.attachToDesktop(e.w);
       if (e.owner && !e.layerOk) { e.layerOk = true; W.keepAtBottom(e.w, () => allowFront); }
     }
-    const b = d.workArea, cb = e.w.getBounds();
-    if (S.mode === 'desktop' && (b.x !== cb.x || b.y !== cb.y || b.width !== cb.width || b.height !== cb.height)) e.w.setBounds(b);
+    if (S.mode === 'desktop') placeOn(e.w, d);
   }
 }
 
@@ -333,8 +343,8 @@ function setupIpc() {
       if (!win) return { ok: true, v: null };
       const p = screen.getCursorScreenPoint(), d = screen.getDisplayNearestPoint(p), e = wins.get(d.id);
       const other = !!(e && e.w !== win && !e.w.isDestroyed());
-      const b = win.getBounds();
-      return { ok: true, v: { other, down: W.mouseDown(), x: p.x - b.x, y: p.y - b.y } };
+      const me = [...wins.values()].find(x => x.w === win), md = displayOf(me ? me.id : 0).workArea;
+      return { ok: true, v: { other, down: W.mouseDown(), x: p.x - md.x, y: p.y - md.y } };
     }
     if (op === 'handoff') {
       // a drop dragged off its screen: give it to the window of the monitor under the release point
@@ -343,7 +353,7 @@ function setupIpc() {
       const p = isWin ? screen.getCursorScreenPoint() : { x: Math.round(sx), y: Math.round(sy) };
       const d = screen.getDisplayNearestPoint(p), e = wins.get(d.id);
       if (!e || e.w.isDestroyed() || e.w === win) return { ok: true, v: false };
-      const b = e.w.getBounds();
+      const b = d.workArea;
       e.w.webContents.send('adopt', key, p.x - b.x, p.y - b.y);
       return { ok: true, v: true };
     }
