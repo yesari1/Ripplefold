@@ -36,6 +36,8 @@ function load() {
       GetCursorPos: user32.func('bool __stdcall GetCursorPos(_Out_ RF_PT *p)'),
       WindowFromPoint: user32.func('intptr_t __stdcall WindowFromPoint(RF_PT p)'),
       GetClassNameW: user32.func('int __stdcall GetClassNameW(intptr_t hwnd, void *buf, int max)'),
+      GetAsyncKeyState: user32.func('int16_t __stdcall GetAsyncKeyState(int vkey)'),
+      GetSystemMetrics: user32.func('int __stdcall GetSystemMetrics(int index)'),
       AllowSetForegroundWindow: user32.func('bool __stdcall AllowSetForegroundWindow(uint32_t pid)'),
       ReadMem: kernel32.func('RtlMoveMemory', 'void', ['void *', 'intptr_t', 'size_t']),
       WriteMem: kernel32.func('RtlMoveMemory', 'void', ['intptr_t', 'void *', 'size_t'])
@@ -186,12 +188,19 @@ function foreignAtCursor(win, own) {
   const cls = buf.toString('utf16le', 0, n * 2);
   return !['Progman', 'WorkerW'].includes(cls);
 }
+/** Is the (primary) mouse button held down right now, wherever the cursor is? */
+function mouseDown() {
+  const a = load();
+  if (!a) return null;
+  const swapped = !!a.GetSystemMetrics(23); // SM_SWAPBUTTON
+  return (a.GetAsyncKeyState(swapped ? 0x02 : 0x01) & 0x8000) !== 0;
+}
 function allowForeground() {
   const a = load();
   if (a) try { a.AllowSetForegroundWindow(0xFFFFFFFF); } catch { /* */ }
 }
 
 module.exports = {
-  isWin, foreignAtCursor, allowForeground, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
+  isWin, foreignAtCursor, allowForeground, mouseDown, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
   attachToDesktop, ownerOf, isAlive, pushToBottom, keepAtBottom, bringFront, attrs, hwndOf
 };

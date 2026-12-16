@@ -1290,7 +1290,12 @@ document.addEventListener('pointerdown',e=>{
   const cEl=e.target.closest&&e.target.closest('.core');
   if(cEl&&cEl===core&&act){
     e.preventDefault();setAway(false);
-    mover={dx:e.clientX-tgt.x,dy:e.clientY-tgt.y,x0:e.clientX,y0:e.clientY,moved:false};core.classList.add('grab');return;
+    mover={dx:e.clientX-tgt.x,dy:e.clientY-tgt.y,x0:e.clientX,y0:e.clientY,moved:false};core.classList.add('grab');
+    if(WINOS){const m0=mover;const poll=()=>{if(mover!==m0)return;ac('moverPoll').then(r=>{if(mover!==m0||!r)return;
+      if(r.down===false){endMover({clientX:r.other?-1:r.x,clientY:r.other?-1:r.y,screenX:0,screenY:0});return}
+      F.el.classList.toggle('leaving',!!r.other);if(!r.other&&m0.moved){aim(r.x-m0.dx,r.y-m0.dy);cur.x=tgt.x;cur.y=tgt.y;needDraw=true}
+      setTimeout(poll,60)},()=>setTimeout(poll,200))};setTimeout(poll,60)}
+    return;
   }
   const ui0=e.target.closest&&e.target.closest('#panel,#setBtn,#viewer,#toast,#q,#bin,#props,#menu,#dlg,.wh,input');
   if(!lasso&&!ui0&&act&&!domHit(e.target)&&inGap(e.clientX,e.clientY)&&poolAt(e.clientX,e.clientY)===F){e.preventDefault();startLasso(e.clientX,e.clientY);return}
@@ -1352,8 +1357,9 @@ addEventListener('pointermove',e=>{
   }else spring=null;
 });
 function endMover(e){
-  const m=mover;mover=null;core.classList.remove('grab');clickLock=performance.now()+250;
+  const m=mover;mover=null;core.classList.remove('grab');F.el.classList.remove('leaving');clickLock=performance.now()+250;
   if(!m)return;
+  if(e&&e.clientX<0&&!m.moved)m.moved=true;
   if(!m.moved){if(carry)paste();return}
   /* released on another monitor: the drop moves to that screen */
   if(e&&(e.clientX<0||e.clientY<0||e.clientX>=W||e.clientY>=H)&&!srch&&act&&!act.node.search){
@@ -1627,11 +1633,11 @@ function frame(now){
     /* şeffaf: Windows duvar kâğıdı arkada görünür; çok hafif bir su tonu + okunurluk için damla çevresinde koyulaşma */
     c.clearRect(0,0,W,H);
     c.fillStyle='rgba(4,24,34,.06)';c.fillRect(0,0,W,H);
-    if(act){const r=(act.maxR+120)*act.fit*F.s,g=c.createRadialGradient(cur.x,cur.y,0,cur.x,cur.y,r),k2=F.away?.4:1;
-      g.addColorStop(0,`rgba(3,22,32,${(.42*k2).toFixed(2)})`);g.addColorStop(.7,`rgba(3,22,32,${(.26*k2).toFixed(2)})`);g.addColorStop(1,'rgba(3,22,32,0)');
+    if(act&&!F.away){const r=(act.maxR+120)*act.fit*F.s,g=c.createRadialGradient(cur.x,cur.y,0,cur.x,cur.y,r);
+      g.addColorStop(0,'rgba(3,22,32,.42)');g.addColorStop(.7,'rgba(3,22,32,.26)');g.addColorStop(1,'rgba(3,22,32,0)');
       c.fillStyle=g;c.fillRect(cur.x-r,cur.y-r,r*2,r*2)}
   }
-  for(const p of pools)if(p!==F&&p.act){
+  for(const p of pools)if((p!==F||p.away)&&p.act){
     const r=poolR(p)*1.1,lg=c.createRadialGradient(p.cur.x,p.cur.y,0,p.cur.x,p.cur.y,r);
     lg.addColorStop(0,'rgba(40,120,140,.22)');lg.addColorStop(1,'rgba(40,120,140,0)');
     c.fillStyle=lg;c.fillRect(p.cur.x-r,p.cur.y-r,r*2,r*2);
