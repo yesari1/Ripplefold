@@ -278,8 +278,10 @@ function sortAnim(L){
   },210);
 }
 function aim(x,y){
-  const e=act?(act.maxR+70)*act.fit:0;
   const cl=(v,lo,hi)=>lo>hi?(lo+hi)/2:Math.max(lo,Math.min(hi,v));
+  /* a drop the user placed by hand may hang over the screen edge; only its center has to stay on screen */
+  if(F&&F.free){tgt.x=cl(x,60,W-60);tgt.y=cl(y,60,H-60);return}
+  const e=act?(act.maxR+70)*act.fit:0;
   tgt.x=cl(x,e+8,W-e-8);tgt.y=cl(y,e+64,H-e-56);
 }
 const reflow=el=>void el.offsetWidth;
@@ -426,7 +428,7 @@ function relax(pin){
       const a=P[i],b=P[j];let dx=b.x-a.x,dy=b.y-a.y;const dd=Math.hypot(dx,dy)||1,need=(a.r+b.r)*.95;
       if(dd<need){const push=need-dd,wa=a.p===pin?0:b.p===pin?1:a.p===F?.6:b.p===F?.4:.5;dx/=dd;dy/=dd;a.x-=dx*push*wa;a.y-=dy*push*wa;b.x+=dx*push*(1-wa);b.y+=dy*push*(1-wa)}
     }
-    for(const q of P){const m=Math.min(q.r+8,W/2),mv=Math.min(q.r+40,H/2);q.x=Math.max(m,Math.min(W-m,q.x));q.y=Math.max(mv,Math.min(H-mv,q.y))}
+    for(const q of P){const m=q.p.free?60:Math.min(q.r+8,W/2),mv=q.p.free?60:Math.min(q.r+40,H/2);q.x=Math.max(m,Math.min(W-m,q.x));q.y=Math.max(mv,Math.min(H-mv,q.y))}
   }
   for(const q of P){q.p.tgt.x=q.x;q.p.tgt.y=q.y}
 }
@@ -441,15 +443,10 @@ function hoverFocus(x,y){
   if(best){focusPool(best);return}
   setAway(true);
 }
-/* empty desktop (outside every drop): a Desktop drop appears right there.
-   An open Desktop drop that is still at its top level glides over instead of a copy being made. */
+/* empty desktop (outside every drop): a new Desktop drop appears right there */
 function deskDropAt(x,y){
   if(!act&&!openPools().length){openRoot(x,y);return}
   if(srch)exitSearch();
-  const ex=openPools().find(p=>{const st=p===F?stack:p.stack;return st.length===1&&st[0]===ROOT});
-  if(ex){
-    focusPool(ex);setAway(false);aim(x,y);relax(F);splash(x,y,.6);return;
-  }
   openPoolAt(x,y,[ROOT]);
 }
 /* what a wheel notch (or a touch swipe) does at x,y */
@@ -1121,7 +1118,8 @@ function schedulePeek(it){
 /* ---- dalgalar ---- */
 const rip=[],drops=[];
 const ripple=(x,y,s,R,life,delay=0)=>rip.push({x,y,s,R,life,t:performance.now()+delay});
-function splash(x,y,k){ripple(x,y,k,430,2.8)}
+/* the opening ring spreads about as far as the drop itself, then fades */
+function splash(x,y,k){const R=Math.max(120,Math.min(430,act?(act.maxR+90)*act.fit*1.08:200));ripple(x,y,k,R,Math.max(1.3,2.8*R/430))}
 function throwDrop(x0,y0,it,x1,y1,delay=0){drops.push({x0,y0,it,x1,y1,t:performance.now()+delay,dur:280})}
 function hit(it){const cl=it.el.classList;cl.remove('hit');reflow(it.el);cl.add('hit')}
 
@@ -1292,11 +1290,10 @@ addEventListener('pointermove',e=>{
   if(menu){menuHover(x,y);return}
   if(mover){
     if(!mover.moved&&Math.hypot(x-mover.x0,y-mover.y0)>4){mover.moved=true;hidePeek()}
-    if(mover.moved){aim(x-mover.dx,y-mover.dy);cur.x=tgt.x;cur.y=tgt.y;needDraw=true}
+    if(mover.moved){F.free=true;aim(x-mover.dx,y-mover.dy);cur.x=tgt.x;cur.y=tgt.y;needDraw=true}
     return;
   }
   if(!lasso&&!drag&&!swipe)hoverFocus(x,y);
-  if(!lasso&&!drag){const g=!hov&&!F.away&&inGap(x,y)&&!(e.target.closest&&e.target.closest('.it,.wh,.core'));if(g!==document.body.classList.contains('gapcur'))document.body.classList.toggle('gapcur',g)}
   if(lasso){
     const lp=trailPts[trailPts.length-1];
     if(Math.hypot(x-lp.x,y-lp.y)>5){trailPts.push({x,y});if(trailPts.length>500)trailPts.splice(1,1)}
@@ -1586,7 +1583,7 @@ function frame(now){
   stash();
   let moving=false;
   for(const p of pools){
-    const foc=p===F,ts=foc?(p.away?.8:1):.55;
+    const foc=p===F,ts=foc&&!p.away?1:.6;
     const dx=p.tgt.x-p.cur.x,dy=p.tgt.y-p.cur.y,ds=ts-p.s;
     if(Math.abs(dx)<.05&&Math.abs(dy)<.05&&Math.abs(ds)<.0005){p.cur.x=p.tgt.x;p.cur.y=p.tgt.y;p.s=ts}
     else{p.cur.x+=dx*.14;p.cur.y+=dy*.14;p.s+=ds*.14}
@@ -1696,5 +1693,6 @@ function frame(now){
 }
 requestAnimationFrame(frame);
 ui();
-if(S.autoOpen)setTimeout(()=>{if(!act&&!openPools().length)openRoot(W/2,H/2)},350);
+const PRIMARY=new URLSearchParams(location.search).get('primary')!=='0';
+if(S.autoOpen&&PRIMARY)setTimeout(()=>{if(!act&&!openPools().length)openRoot(W/2,H/2)},350);
 }
