@@ -143,7 +143,7 @@ function createWindow(d) {
   });
   if (desktop) {
     w.on('minimize', () => { w.restore(); });
-    w.on('blur', () => { if (allowFront) { allowFront = false; for (const x of allWins()) W.pushToBottom(x); } });
+    w.on('blur', () => { allowFront = false; for (const x of allWins()) W.pushToBottom(x); });
   } else if (primary) w.maximize();
 
   w.once('ready-to-show', () => {
@@ -174,6 +174,7 @@ function guard() {
   if (!isWin || !S.enabled) return;
   syncWindows();
   if (S.iconsHiddenByUs && W.iconsVisible()) W.setIconsVisible(false);
+  if (!allowFront) for (const x of allWins()) W.pushToBottom(x);
   for (const d of screen.getAllDisplays()) {
     const e = wins.get(d.id);
     if (!e || e.w.isDestroyed()) continue;
@@ -193,7 +194,7 @@ function enable() {
   startWatchdog();
   syncWindows();
   for (const w of allWins()) if (!w.isVisible()) w.showInactive();
-  clearInterval(guardT); guardT = setInterval(guard, 3000);
+  clearInterval(guardT); guardT = setInterval(guard, 1500);
   applyAutostart(S.autostart);
   updateTray();
   broadcast();
@@ -327,6 +328,14 @@ function setupIpc() {
   ipcMain.handle('fs', async (_e, op, ...args) => {
     const win = winOf(_e.sender);
     if (op === 'foreignAt') return { ok: true, v: W.foreignAtCursor(win, allWins()) };
+    if (op === 'moverPoll') {
+      // while a drop is dragged by its center: is the cursor on another monitor, is the button still down?
+      if (!win) return { ok: true, v: null };
+      const p = screen.getCursorScreenPoint(), d = screen.getDisplayNearestPoint(p), e = wins.get(d.id);
+      const other = !!(e && e.w !== win && !e.w.isDestroyed());
+      const b = win.getBounds();
+      return { ok: true, v: { other, down: W.mouseDown(), x: p.x - b.x, y: p.y - b.y } };
+    }
     if (op === 'handoff') {
       // a drop dragged off its screen: give it to the window of the monitor under the release point
       const [key, sx, sy] = args;
