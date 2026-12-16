@@ -21,6 +21,7 @@ function load() {
     const user32 = koffi.load('user32.dll');
     const kernel32 = koffi.load('kernel32.dll');
     koffi.struct('RF_PT', { x: 'int32_t', y: 'int32_t' });
+    koffi.struct('RF_RECT', { left: 'int32_t', top: 'int32_t', right: 'int32_t', bottom: 'int32_t' });
     api = {
       koffi,
       FindWindowW: user32.func('intptr_t __stdcall FindWindowW(str16 cls, str16 title)'),
@@ -33,6 +34,7 @@ function load() {
       SetWindowLongPtrW: user32.func('intptr_t __stdcall SetWindowLongPtrW(intptr_t hwnd, int index, intptr_t value)'),
       SetWindowPos: user32.func('bool __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int cx, int cy, uint32_t flags)'),
       GetFileAttributesW: kernel32.func('uint32_t __stdcall GetFileAttributesW(str16 path)'),
+      GetWindowRect: user32.func('bool __stdcall GetWindowRect(intptr_t hwnd, _Out_ RF_RECT *r)'),
       GetCursorPos: user32.func('bool __stdcall GetCursorPos(_Out_ RF_PT *p)'),
       WindowFromPoint: user32.func('intptr_t __stdcall WindowFromPoint(RF_PT p)'),
       GetClassNameW: user32.func('int __stdcall GetClassNameW(intptr_t hwnd, void *buf, int max)'),
@@ -195,12 +197,26 @@ function mouseDown() {
   const swapped = !!a.GetSystemMetrics(23); // SM_SWAPBUTTON
   return (a.GetAsyncKeyState(swapped ? 0x02 : 0x01) & 0x8000) !== 0;
 }
+/* Window placement in real screen pixels. Monitors with different scale settings (e.g. a 150% laptop
+   screen next to a 100% monitor) confuse DIP-based placement, so the water windows are placed here. */
+function getRect(win) {
+  const a = load();
+  if (!a) return null;
+  const r = {};
+  if (!a.GetWindowRect(hwndOf(win), r)) return null;
+  return { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top };
+}
+function setRect(win, r) {
+  const a = load();
+  if (!a) return false;
+  return a.SetWindowPos(hwndOf(win), 0, r.x, r.y, r.width, r.height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
 function allowForeground() {
   const a = load();
   if (a) try { a.AllowSetForegroundWindow(0xFFFFFFFF); } catch { /* */ }
 }
 
 module.exports = {
-  isWin, foreignAtCursor, allowForeground, mouseDown, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
+  isWin, foreignAtCursor, allowForeground, mouseDown, getRect, setRect, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
   attachToDesktop, ownerOf, isAlive, pushToBottom, keepAtBottom, bringFront, attrs, hwndOf
 };
