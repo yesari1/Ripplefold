@@ -233,6 +233,33 @@ async function openWith(p, how) {
   if (how === 'paint') return run(path.join(sys, 'System32', 'mspaint.exe'), [p]);
   return run(path.join(sys, 'System32', 'rundll32.exe'), ['shell32.dll,OpenAs_RunDLL', p]);
 }
+/* Windows' own context menu (compiled once from shellmenu.cs by PowerShell, then cached in userData). */
+function nativeMenu(paths) {
+  if (!isWin) throw new Error('Only on Windows');
+  paths = [].concat(paths).filter(p => typeof p === 'string' && p);
+  if (!paths.length) return false;
+  const src = path.join(__dirname, 'shellmenu.cs').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+  const text = fs.readFileSync(src, 'utf8');
+  const h = require('crypto').createHash('sha1').update(text).digest('hex').slice(0, 10);
+  const dir = path.join(app.getPath('userData'), 'helpers');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch { /* */ }
+  const dll = path.join(dir, `shellmenu-${h}.dll`);
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "if(-not (Test-Path -LiteralPath $env:RF_DLL)){ Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:RF_SRC)) -ReferencedAssemblies System.Windows.Forms -OutputAssembly $env:RF_DLL -OutputType Library }",
+    "Add-Type -LiteralPath $env:RF_DLL",
+    "$p = @($env:RF_PATHS | ConvertFrom-Json)",
+    "[void][RF.ShellMenu]::Show([string[]]$p, $false)"
+  ].join('; ');
+  win.allowForeground();
+  const c = require('child_process').spawn('powershell.exe', ['-STA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script], {
+    windowsHide: true, detached: true, stdio: 'ignore',
+    env: Object.assign({}, process.env, { RF_DLL: dll, RF_SRC: src, RF_PATHS: JSON.stringify(paths) })
+  });
+  c.on('error', e => console.error('[menu]', e));
+  c.unref();
+  return true;
+}
 async function showInFolder(p) { shell.showItemInFolder(p); return true; }
 async function openThisPC() {
   if (!isWin) return true;
@@ -342,6 +369,6 @@ const SYNC = { list, listRoot, drives, binList, exists, desktopDir, publicDeskto
 const ASYNC = {
   listA, listRoot: async () => listRoot(), drives: async () => drives(), binList: async () => binList(),
   move, copy, mkdir, trash, removePermanent, shortcut, zip, unzip, open, openWith, showInFolder, openThisPC,
-  binRestoreItem, binRestoreOrig, binPurge, dirStats, search, watch
+  binRestoreItem, binRestoreOrig, binPurge, dirStats, search, watch, nativeMenu: async p => nativeMenu(p)
 };
 module.exports = { SYNC, ASYNC, errMsg, setNotifier, desktopDir };
