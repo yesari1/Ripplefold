@@ -20,6 +20,7 @@ function load() {
     const koffi = require('koffi');
     const user32 = koffi.load('user32.dll');
     const kernel32 = koffi.load('kernel32.dll');
+    koffi.struct('RF_PT', { x: 'int32_t', y: 'int32_t' });
     api = {
       koffi,
       FindWindowW: user32.func('intptr_t __stdcall FindWindowW(str16 cls, str16 title)'),
@@ -32,6 +33,10 @@ function load() {
       SetWindowLongPtrW: user32.func('intptr_t __stdcall SetWindowLongPtrW(intptr_t hwnd, int index, intptr_t value)'),
       SetWindowPos: user32.func('bool __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int cx, int cy, uint32_t flags)'),
       GetFileAttributesW: kernel32.func('uint32_t __stdcall GetFileAttributesW(str16 path)'),
+      GetCursorPos: user32.func('bool __stdcall GetCursorPos(_Out_ RF_PT *p)'),
+      WindowFromPoint: user32.func('intptr_t __stdcall WindowFromPoint(RF_PT p)'),
+      GetClassNameW: user32.func('int __stdcall GetClassNameW(intptr_t hwnd, void *buf, int max)'),
+      AllowSetForegroundWindow: user32.func('bool __stdcall AllowSetForegroundWindow(uint32_t pid)'),
       ReadMem: kernel32.func('RtlMoveMemory', 'void', ['void *', 'intptr_t', 'size_t']),
       WriteMem: kernel32.func('RtlMoveMemory', 'void', ['intptr_t', 'void *', 'size_t'])
     };
@@ -166,7 +171,27 @@ function attrs(fullPath, name) {
   return { hidden: !!(v & FILE_ATTRIBUTE_HIDDEN), system: !!(v & FILE_ATTRIBUTE_SYSTEM) };
 }
 
+/** True when the mouse is over another program's window (not ours, not the desktop behind us). */
+function foreignAtCursor(win) {
+  const a = load();
+  if (!a || !win || win.isDestroyed()) return false;
+  const pt = {};
+  if (!a.GetCursorPos(pt)) return false;
+  const h = a.WindowFromPoint(pt);
+  if (!h) return false;
+  const root = a.GetAncestor(h, GA_ROOT);
+  if (!root || root === hwndOf(win)) return false;
+  const buf = Buffer.alloc(128);
+  const n = a.GetClassNameW(root, buf, 64);
+  const cls = buf.toString('utf16le', 0, n * 2);
+  return !['Progman', 'WorkerW'].includes(cls);
+}
+function allowForeground() {
+  const a = load();
+  if (a) try { a.AllowSetForegroundWindow(0xFFFFFFFF); } catch { /* */ }
+}
+
 module.exports = {
-  isWin, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
+  isWin, foreignAtCursor, allowForeground, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
   attachToDesktop, ownerOf, isAlive, pushToBottom, keepAtBottom, bringFront, attrs, hwndOf
 };

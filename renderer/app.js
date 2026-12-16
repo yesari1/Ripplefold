@@ -116,7 +116,9 @@ function genIcon(e){
   const col=TY[e]||'#64748b',lbl=esc(e.toUpperCase().slice(0,5));
   return `<svg viewBox="0 0 40 48"><path d="M5 2h21l11 11v31a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#eef5f8"/><path d="M26 2v9a2 2 0 0 0 2 2h9z" fill="#c4d4db"/><rect x="3" y="29" width="34" height="12" fill="${col}"/><text x="20" y="38.2" font-size="${e.length>3?7.2:8.5}" font-weight="700" text-anchor="middle" fill="#fff" font-family="Outfit,sans-serif">${lbl}</text></svg>`;
 }
+const PAGERICON=d=>`<svg viewBox="0 0 52 46"><circle cx="26" cy="23" r="17" fill="rgba(246,194,91,.18)" stroke="#f6c25b" stroke-width="2"/><path d="${d>0?'M21 15l9 8-9 8':'M31 15l-9 8 9 8'}" fill="none" stroke="#f6c25b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 function icon(n){
+  if(n.pager)return PAGERICON(n.pager);
   if(n.virt==='pc')return PCICON;
   if(n.drive)return WINOS?`<img alt="" data-e="::drive" src="suicon://icon/?p=${encodeURIComponent(n.fsPath)}">`:DRIVEICON;
   if(n.link)return `<span class="lk">${FOLDER}${ARROW}</span>`;
@@ -129,6 +131,7 @@ function icon(n){
 /* simge yüklenemezse çizilmiş genel simgeye dön */
 document.addEventListener('error',ev=>{const im=ev.target;if(im&&im.tagName==='IMG'&&im.dataset&&im.dataset.e!==undefined){const sp=document.createElement('span');sp.style.cssText='display:block;width:100%;height:100%';sp.innerHTML=im.dataset.e==='::drive'?DRIVEICON:genIcon(im.dataset.e);im.replaceWith(sp)}},true);
 function typeName(n){
+  if(n.pager)return 'Page';
   if(n.virt==='pc')return 'This PC';if(n.drive)return n.driveType||'Drive';
   if(n.linkPath)return n.linkDir?'Folder shortcut':'Shortcut';if(isFolder(n))return 'File folder';
   const e=ext(n.name);
@@ -190,7 +193,7 @@ let hov=null,srch=null,drag=null,press=null,lasso=null,carry=null,kf=-1,anchor=n
 const sel=new Set(),mouse={x:W/2,y:H/2,in:false},cpos={x:W/2,y:H/2};
 function newPool(){
   const el=document.createElement('div');el.className='pool';
-  el.innerHTML='<div class="wheel"></div><div class="core" title="Hold and sweep over items to select"><b></b><span></span></div>';
+  el.innerHTML='<div class="wheel"></div><div class="core" title="Drag to move this drop"><b></b><span></span></div>';
   document.body.insertBefore(el,DR);
   const p={el,core:el.querySelector('.core'),wh:el.querySelector('.wheel'),whEls:new Map(),stack:[],act:null,gho:null,cur:{x:W/2,y:H/2},tgt:{x:W/2,y:H/2},s:1};
   pools.push(p);return p;
@@ -202,20 +205,39 @@ function withPool(p,fn){const f0=F;stash();use(p);fn();stash();use(f0)}
 const openPools=()=>(stash(),pools.filter(p=>p.act));
 use(newPool());
 
-function itemHTML(n,anim){return `<div class="it${n.dir?' dir':''}${n.hidden?' hid':''}" role="button" aria-label="${esc(dn(n))}, ${typeName(n)}" data-path="${esc(pth(n))}"><div class="bob"><div class="pop" style="${anim}"><em class="no"></em><div class="ic">${icon(n)}</div><div class="lb">${esc(dn(n))}</div></div></div></div>`}
+/* very large folders: shown in pages, so the ring stays readable and the DOM stays small */
+const PAGE_MIN=200,PAGE=150;
+function pager(node,d){
+  node._pg=node._pg||{};
+  if(!node._pg[d])node._pg[d]={name:d>0?'More':'Back',pager:d,dir:false,parent:node,kids:[],size:0,mtime:0};
+  return node._pg[d];
+}
+function pageList(node,page){
+  const full=ordered(node);
+  if(node.search||full.length<=PAGE_MIN)return {list:full,page:0,pages:1};
+  const pages=Math.ceil(full.length/PAGE),pg=Math.max(0,Math.min(pages-1,page||0));
+  const list=full.slice(pg*PAGE,(pg+1)*PAGE);
+  const nx=pager(node,1),pv=pager(node,-1);
+  nx.name=`More (${pg+2}/${pages})`;pv.name=`Back (${pg}/${pages})`;
+  if(pg>0)list.unshift(pv);
+  if(pg<pages-1)list.push(nx);
+  return {list,page:pg,pages};
+}
+const real=n=>!n.pager;
+function itemHTML(n,anim){return `<div class="it${n.dir?' dir':''}${n.hidden?' hid':''}${n.pager?' pager':''}" role="button" aria-label="${esc(dn(n))}, ${typeName(n)}" data-path="${esc(pth(n))}"><div class="bob"><div class="pop" style="${anim}"><em class="no"></em><div class="ic">${icon(n)}</div><div class="lb">${esc(dn(n))}</div></div></div></div>`}
 function wrapItem(e,n){const it={el:e,no:e.querySelector('.no'),node:n,x:0,y:0};e._it=it;return it}
-function build(node,cls,still){
-  const list=ordered(node),el=document.createElement('div');
+function build(node,cls,still,page=0){
+  const pl=pageList(node,page),list=pl.list,el=document.createElement('div');
   el.className='layer '+cls;if(list.length>60)el.dataset.many='1';
   el.innerHTML=list.map((n,i)=>itemHTML(n,still?'animation:none':`--d:${Math.min(i*.008,.3).toFixed(3)}s`)).join('');
   stage.insertBefore(el,core);
-  const L={node,el,items:[...el.children].map((e,i)=>wrapItem(e,list[i]))};
+  const L={node,el,page:pl.page,pages:pl.pages,items:[...el.children].map((e,i)=>wrapItem(e,list[i]))};
   place(L,'keep');
   return L;
 }
 /* yerinde güncelle: gidenler küçülüp kaybolur, gelenler belirir, kalanlar yeni yerlerine kayar */
 function patch(L){
-  const list=ordered(L.node),old=new Map(L.items.map(it=>[it.node,it])),isAct=L===act;
+  const pl=pageList(L.node,L.page),list=pl.list,old=new Map(L.items.map(it=>[it.node,it])),isAct=L===act;L.page=pl.page;L.pages=pl.pages;
   for(const it of L.items)if(!list.includes(it.node)){
     if(isAct){const s=L.fit;ripple(cur.x+it.x*s,cur.y+it.y*s,.5,48,1.1)}
     it.el.classList.add('gone');setTimeout(()=>it.el.remove(),420);
@@ -233,7 +255,7 @@ function patch(L){
 }
 function place(L,mode){
   needDraw=true;
-  if(mode!=='keep'&&!L.node.search){const ord=ordered(L.node);L.items.sort((a,b)=>ord.indexOf(a.node)-ord.indexOf(b.node))}
+  if(mode!=='keep'&&!L.node.search){const ord=pageList(L.node,L.page).list;L.items.sort((a,b)=>ord.indexOf(a.node)-ord.indexOf(b.node))}
   const n=L.items.length,lay=layout(n,!!L.node.spiral);
   L.rings=lay.rings;L.sp=lay.sp;L.maxR=lay.maxR;
   L.fit=Math.min(1,(Math.min(W,H-130)/2-20)/(L.maxR+60));
@@ -346,7 +368,14 @@ function jumpTo(k){
   setStack(stack.slice(0,k+1));
 }
 function closeAll(){finishRename(false);drop(act,'sink');drop(gho,'far');act=gho=null;stack=[];fresh();ui();poolClosed()}
+function goPage(d){
+  if(!act||act.pages<2)return;
+  const old=act,p=Math.max(0,Math.min(old.pages-1,old.page+d));if(p===old.page)return;
+  fresh();act=build(old.node,d>0?'enter':'far',false,p);aim(tgt.x,tgt.y);reflow(act.el);act.el.className='layer';
+  drop(old,d>0?'far':'sink');splash(cur.x,cur.y,.4);ui();
+}
 function activate(n){
+  if(n.pager){goPage(n.pager);return}
   if(n.linkDir){
     const t=n.link;
     if(!t||!attached(t)||inTrash(t)){toast('Shortcut target not found',false);return}
@@ -360,7 +389,7 @@ function step(dir,x,y){
   if(dir<0){up();return}
   if(!act){openRoot(x,y);return}
   const it=itemAt(x,y);
-  if(it){if(it.node.dir)enter(it.node);else if(it.node.link&&it.node.link.dir)activate(it.node);return}
+  if(it){if(it.node.pager){goPage(it.node.pager);return}if(it.node.dir)enter(it.node);else if(it.node.link&&it.node.link.dir)activate(it.node);return}
   const nx=trailNext();
   if(nx)enter(nx);
 }
@@ -369,14 +398,14 @@ function step(dir,x,y){
 function openPoolAt(x,y,path){
   if(srch)exitSearch();
   hideMenu();hidePeek();
-  stash();const p=newPool();p.cur.x=p.tgt.x=x;p.cur.y=p.tgt.y=y;p.s=.35;
+  hov=null;coreText();stash();const p=newPool();p.cur.x=p.tgt.x=x;p.cur.y=p.tgt.y=y;p.s=.35;
   if(F){F.away=false;F.el.classList.remove('away')}
-  use(p);markDims();setStack(path,.9,true);noteTrail();relax();
+  use(p);markDims();setStack(path,.9,true);noteTrail();relax(p);
 }
 function focusPool(p){
   if(!p||p===F)return;
   if(srch)exitSearch();
-  finishRename(true);hideMenu();hidePeek();fresh();
+  finishRename(true);hideMenu();hidePeek();fresh();coreText();
   if(F){F.away=false;F.el.classList.remove('away')}
   stash();use(p);p.away=false;p.el.classList.remove('away');markDims();aim(tgt.x,tgt.y);ui();
   ripple(cur.x,cur.y,.35,160,1.4);
@@ -389,26 +418,53 @@ function poolClosed(){
   for(const q of pools){const dd=Math.hypot(q.cur.x-p.cur.x,q.cur.y-p.cur.y)-(q.act?1e4:0);if(dd<bd){bd=dd;best=q}}
   F=null;use(best);markDims();aim(tgt.x,tgt.y);ui();
 }
-function relax(){
+function relax(pin){
   const open=openPools();if(open.length<2)return;
   const P=open.map(p=>({p,x:p.tgt.x,y:p.tgt.y,r:(p.act.maxR+60)*p.act.fit*(p===F?1:.55)}));
   for(let k=0;k<60;k++){
     for(let i=0;i<P.length;i++)for(let j=i+1;j<P.length;j++){
       const a=P[i],b=P[j];let dx=b.x-a.x,dy=b.y-a.y;const dd=Math.hypot(dx,dy)||1,need=(a.r+b.r)*.95;
-      if(dd<need){const push=need-dd,wa=a.p===F?.6:b.p===F?.4:.5;dx/=dd;dy/=dd;a.x-=dx*push*wa;a.y-=dy*push*wa;b.x+=dx*push*(1-wa);b.y+=dy*push*(1-wa)}
+      if(dd<need){const push=need-dd,wa=a.p===pin?0:b.p===pin?1:a.p===F?.6:b.p===F?.4:.5;dx/=dd;dy/=dd;a.x-=dx*push*wa;a.y-=dy*push*wa;b.x+=dx*push*(1-wa);b.y+=dy*push*(1-wa)}
     }
     for(const q of P){const m=Math.min(q.r+8,W/2),mv=Math.min(q.r+40,H/2);q.x=Math.max(m,Math.min(W-m,q.x));q.y=Math.max(mv,Math.min(H-mv,q.y))}
   }
   for(const q of P){q.p.tgt.x=q.x;q.p.tgt.y=q.y}
 }
+function setAway(on){if(!F||!!F.away===on)return;F.away=on;F.el.classList.toggle('away',on);needDraw=true;if(on){hov=null;hidePeek();coreText()}}
+/* a drop is only active while the cursor is over it; away from every drop, all of them rest dimmed */
+const fullR=()=>act?(act.maxR+60)*act.fit:0;
 function hoverFocus(x,y){
-  const open=openPools();
-  if(open.length<2){if(F.away){F.away=false;F.el.classList.remove('away')}return}
-  if(act&&Math.hypot(x-cur.x,y-cur.y)<poolR(F)*1.03){if(F.away){F.away=false;F.el.classList.remove('away')}return}
+  if(!act){setAway(false);return}
+  if(Math.hypot(x-cur.x,y-cur.y)<fullR()*1.03){setAway(false);return}
   let best=null,bd=1e9;
-  for(const p of open){if(p===F)continue;const dd=Math.hypot(x-p.cur.x,y-p.cur.y)/poolR(p);if(dd<1&&dd<bd){bd=dd;best=p}}
+  for(const p of openPools()){if(p===F)continue;const dd=Math.hypot(x-p.cur.x,y-p.cur.y)/poolR(p);if(dd<1&&dd<bd){bd=dd;best=p}}
   if(best){focusPool(best);return}
-  if(!F.away){F.away=true;F.el.classList.add('away')}
+  setAway(true);
+}
+/* empty desktop (outside every drop): a Desktop drop appears right there.
+   An open Desktop drop that is still at its top level glides over instead of a copy being made. */
+function deskDropAt(x,y){
+  if(!act&&!openPools().length){openRoot(x,y);return}
+  if(srch)exitSearch();
+  const ex=openPools().find(p=>{const st=p===F?stack:p.stack;return st.length===1&&st[0]===ROOT});
+  if(ex){
+    focusPool(ex);setAway(false);aim(x,y);relax(F);splash(x,y,.6);return;
+  }
+  openPoolAt(x,y,[ROOT]);
+}
+/* what a wheel notch (or a touch swipe) does at x,y */
+function wheelStep(dir,x,y){
+  const op=poolAt(x,y);
+  if(op&&op!==F){focusPool(op);return}
+  if(!op&&act){if(dir>0)deskDropAt(x,y);return}
+  if(F)setAway(false);
+  step(dir,x,y);
+}
+/* the ring between the center and the first item ring: sweep-select starts here */
+function inGap(x,y){
+  if(!act)return false;
+  const s=F.s,d=Math.hypot(x-cur.x,y-cur.y),cr=55*s,ir=Math.max(cr+30,(S.radius-36)*act.fit*s);
+  return d>cr-1&&d<ir;
 }
 function freeSpot(){
   let best={x:W*.78,y:H*.3},bs=-1e9;
@@ -762,6 +818,20 @@ function appsFor(n){
   return [['with:notepad','Notepad'],['with:other','Choose app…']];
 }
 
+/* Windows' own right-click menu for the selection (7-Zip, Open with, Send to, Git, …). Shift + right-click opens it directly. */
+function nativeMenu(){
+  const list=[...sel].filter(n=>real(n)&&fsPath(n)&&!inTrash(n)&&!n.virt);if(!list.length)return;
+  ac('nativeMenu',list.map(fsPath)).catch(e=>toast(`Couldn’t open the Windows menu: ${e.message}`,false));
+}
+/* dragging onto another app's window (Explorer, mail, a browser…): hand the files to a real Windows drag */
+function dragOut(){
+  if(!drag||drag.out)return;
+  const ps=drag.nodes.filter(n=>!fixed(n)&&!inTrash(n)).map(fsPath).filter(Boolean);
+  if(!ps.length)return;
+  drag.out=true;markTarget(null);DR.classList.remove('on','ocean');core.classList.remove('here');
+  drag=null;press=null;spring=null;refreshAll();
+  su.call('dragOut',ps);
+}
 async function mkFolder(dest,name='New folder'){
   lastErr='';const o=await rawNew(dest,name,p=>ac('mkdir',p));
   if(commit([o],`Created “${o?o.n.name:name}”`))setTimeout(()=>startRename(o.n),80);
@@ -785,7 +855,7 @@ async function unZip(one,dest){
 }
 
 async function doAct(a){
-  const list=[...sel].filter(attached),one=list[0],dest=one&&one.parent&&!inTrash(one)?one.parent:here();
+  const list=[...sel].filter(n=>real(n)&&attached(n)),one=list[0],dest=one&&one.parent&&!inTrash(one)?one.parent:here();
   if(a.startsWith('s:')){setSort(a.slice(2));return}
   if(a.startsWith('with:')){if(one)view(one.link||one,a.slice(5));return}
   if(a==='open'&&one)activate(one);
@@ -816,11 +886,12 @@ async function doAct(a){
   if(a==='props')showProps(list,menuXY.x,menuXY.y);
   if(a==='explorer'){if((one&&one.virt==='pc')||(!one&&here()&&here().virt==='pc')){ac('openThisPC');return}const p=one?fsPath(one):fsPath(here());if(p)ac(one&&!one.drive?'showInFolder':'open',p).catch(e=>toast(e.message,false))}
   if(a==='settings')togglePanel(true);
+  if(a==='native')nativeMenu();
   if(a==='clear'){sel.clear();ui()}
   if(a==='paste')paste();
   if(a==='cancel'){carry=null;ui()}
   if(a==='mk'&&writable(here()))await mkFolder(here());
-  if(a==='all'&&act){act.items.forEach(i=>sel.add(i.node));ui()}
+  if(a==='all'&&act){act.items.forEach(i=>{if(real(i.node))sel.add(i.node)});ui()}
   if(a==='find'){Q.classList.add('on');Q.focus()}
   if(a==='closep')closeAll();
 }
@@ -829,7 +900,7 @@ async function doAct(a){
 let menu=null;
 function menuRows(kind){
   const rows=[];let title='';
-  const list=[...sel],one=list.length===1?list[0]:null,trash=act&&act.node.trash;
+  const list=[...sel].filter(real),one=list.length===1?list[0]:null,trash=act&&act.node.trash;
   if(kind==='sel'&&list.length){
     title=`${list.length} selected`;
     if(list.some(fixed)){if(one)rows.push(['open','Open']);rows.push(['explorer','Show in Explorer'],['props','Properties'],['clear','Cancel']);return {rows,title}}
@@ -845,6 +916,7 @@ function menuRows(kind){
     if(one)more.push(['link','Create shortcut']);
     if(one&&!one.dir&&ext(one.name)==='zip')more.push(['unzip','Extract']);else more.push(['zip','Compress (zip)']);
     more.push(['props','Properties'],['explorer','Show in Explorer']);
+    if(WINOS&&list.every(n=>fsPath(n)&&!inTrash(n)))more.push(['native','More options…']);
     rows.push(['more','More',more],['clear','Cancel']);
   }else{
     title=act?act.node.name:'';
@@ -987,6 +1059,7 @@ function coreText(h){
   if(lasso){b.textContent=`${sel.size} selected`;s.textContent=lasso.left&&sel.size?'Back to center: cut':sel.size?'Release: menu':'Sweep over items';return}
   if(drag){b.textContent=act.node.name;s.textContent=drag.ocean?'Release: new drop':act.node.search?'Drop on a folder':'Drop here';return}
   const n=h||act.node;b.textContent=dn(n);fitCore(b);
+  if(h&&h.pager){s.textContent=`Page ${act.page+1} of ${act.pages}`;return}
   if(h){
     const t=h.link||h;
     s.textContent=carry&&t.dir?'Click: drop inside':act.node.search?(h.parent?h.parent.name:''):h.drive?(h.total?`${fmtSize(h.free)} free`:h.driveType||''):h.virt==='pc'?'Drives':isFolder(t)?(t._k?ITEMS(vis(t).length):(fetchKids(t),'…')):h.linkPath?'Shortcut':fmtSize(sizeOf(t));
@@ -1106,8 +1179,9 @@ addEventListener('wheel',e=>{
   if(Math.abs(acc)<45)return;
   const dir=Math.sign(acc);acc=0;
   if(Math.abs(dy)<45)cool=now+220;
+  if(!op&&act)cool=now+450;
   clickLock=now+250;
-  step(dir,e.clientX,e.clientY);
+  wheelStep(dir,e.clientX,e.clientY);
 },{passive:false});
 
 /* ---- işaretçi ---- */
@@ -1128,7 +1202,7 @@ function dropTarget(x,y){
   if(!act)return null;
   const it=itemAt(x,y),s=act.fit;
   if(it&&isFolder(it.node)&&writable(it.node)&&!drag.nodes.includes(it.node)&&Math.hypot(x-(tgt.x+it.x*s),y-(tgt.y+it.y*s))<34*s)return {type:'item',node:it.node,el:it.el};
-  if(drag.nodes.length===1&&here()&&!here().trash&&drag.nodes[0].parent===act.node){const r=slotAt(x,y);if(r>=0)return {type:'slot',rank:r}}
+  if(drag.nodes.length===1&&act.pages<2&&here()&&!here().trash&&drag.nodes[0].parent===act.node){const r=slotAt(x,y);if(r>=0)return {type:'slot',rank:r}}
   if(it)return null;
   if(Math.hypot(x-cur.x,y-cur.y)>(act.maxR+70)*act.fit)return drag.nodes.length===1&&isFolder(drag.nodes[0])?{type:'ocean'}:null;
   if(here())return {type:'here',node:act.node};
@@ -1153,7 +1227,12 @@ function markTarget(t){
   }
   lastTgt=t;
 }
-function endLasso(){lasso=null;trailEnd=performance.now();core.classList.remove('grab');clickLock=performance.now()+300}
+function endLasso(){lasso=null;trailEnd=performance.now();core.classList.remove('grab','sweep');clickLock=performance.now()+300}
+let mover=null,swipe=null;
+function startLasso(x,y){
+  lasso={crossed:new Set(),removed:new Set(),last:null,left:false};sel.clear();ui();
+  trailPts=[{x,y}];core.classList.add('sweep');coreText();
+}
 function inPoly(x,y,p){
   let ins=false;
   for(let i=0,j=p.length-1;i<p.length;j=i++){const a=p[i],b=p[j];if((a.y>y)!==(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)ins=!ins}
@@ -1162,7 +1241,7 @@ function inPoly(x,y,p){
 function lassoUpdate(){
   const want=new Set(lasso.crossed);
   if(trailPts.length>2)for(const it of act.items){
-    if(lasso.removed.has(it.node))continue;
+    if(lasso.removed.has(it.node)||!real(it.node))continue;
     if(inPoly(cur.x+it.x*act.fit,cur.y+it.y*act.fit,trailPts))want.add(it.node);
   }
   for(const it of act.items){
@@ -1196,20 +1275,28 @@ document.addEventListener('pointerdown',e=>{
   if(e.button!==0||dlgOn())return;
   const cEl=e.target.closest&&e.target.closest('.core');
   if(cEl&&cEl===core&&act){
-    e.preventDefault();
-    lasso={crossed:new Set(),removed:new Set(),last:null,left:false};sel.clear();ui();
-    trailPts=[{x:cur.x,y:cur.y}];core.classList.add('grab');coreText();return;
+    e.preventDefault();setAway(false);
+    mover={dx:e.clientX-tgt.x,dy:e.clientY-tgt.y,x0:e.clientX,y0:e.clientY,moved:false};core.classList.add('grab');return;
   }
+  const ui0=e.target.closest&&e.target.closest('#panel,#setBtn,#viewer,#toast,#q,#bin,#props,#menu,#dlg,.wh,input');
+  if(!lasso&&!ui0&&act&&!domHit(e.target)&&inGap(e.clientX,e.clientY)&&poolAt(e.clientX,e.clientY)===F){e.preventDefault();startLasso(e.clientX,e.clientY);return}
+  if(e.pointerType==='touch'&&!lasso&&!ui0&&!domHit(e.target))swipe={x:e.clientX,y:e.clientY,t:performance.now()};
   if(lasso||!stage.contains(e.target))return;
   const it=domHit(e.target);
-  if(it)press={it,x:e.clientX,y:e.clientY};
+  if(it&&real(it.node))press={it,x:e.clientX,y:e.clientY};
 });
 addEventListener('pointermove',e=>{
   const x=e.clientX,y=e.clientY,now=performance.now();
   mouse.x=x;mouse.y=y;mouse.in=true;
   if(dlgOn())return;
   if(menu){menuHover(x,y);return}
-  if(!lasso)hoverFocus(x,y);
+  if(mover){
+    if(!mover.moved&&Math.hypot(x-mover.x0,y-mover.y0)>4){mover.moved=true;hidePeek()}
+    if(mover.moved){aim(x-mover.dx,y-mover.dy);cur.x=tgt.x;cur.y=tgt.y;needDraw=true}
+    return;
+  }
+  if(!lasso&&!drag&&!swipe)hoverFocus(x,y);
+  if(!lasso&&!drag){const g=!hov&&!F.away&&inGap(x,y)&&!(e.target.closest&&e.target.closest('.it,.wh,.core'));if(g!==document.body.classList.contains('gapcur'))document.body.classList.toggle('gapcur',g)}
   if(lasso){
     const lp=trailPts[trailPts.length-1];
     if(Math.hypot(x-lp.x,y-lp.y)>5){trailPts.push({x,y});if(trailPts.length>500)trailPts.splice(1,1)}
@@ -1217,14 +1304,14 @@ addEventListener('pointermove',e=>{
     if(dc>80)lasso.left=true;
     const it=itemAt(x,y);
     if(it!==lasso.last){
-      if(it){
+      if(it&&real(it.node)){
         if(sel.has(it.node)){lasso.crossed.delete(it.node);lasso.removed.add(it.node)}
         else{lasso.crossed.add(it.node);lasso.removed.delete(it.node)}
       }
       lasso.last=it;
     }
     lassoUpdate();
-    if(lasso.left&&sel.size&&dc<50){
+    if(lasso.left&&sel.size&&dc<40){
       carry={nodes:[...sel],copy:false};endLasso();sel.clear();
       ripple(cur.x,cur.y,.55,120,1.6);ui();
       toast(`${ITEMS(carry.nodes.length)} cut · go to a folder and click the center`,false);
@@ -1239,6 +1326,7 @@ addEventListener('pointermove',e=>{
     DR.classList.add('on');hidePeek();coreText();
   }
   if(!drag)return;
+  if(WINOS&&now-(drag.fq||0)>110){drag.fq=now;const d0=drag;ac('foreignAt').then(f=>{if(f&&drag===d0)dragOut()},()=>{})}
   DR.style.left=x+'px';DR.style.top=y+'px';
   const t=dropTarget(x,y);markTarget(t);
   if(t&&t.type==='slot'){
@@ -1250,12 +1338,24 @@ addEventListener('pointermove',e=>{
     else if(now-springT>700){spring=null;markTarget(null);enter(t.node)}
   }else spring=null;
 });
+function endMover(){
+  const m=mover;mover=null;core.classList.remove('grab');clickLock=performance.now()+250;
+  if(!m)return;
+  if(!m.moved){if(carry)paste();return}
+  relax(F);ripple(cur.x,cur.y,.35,150,1.4);
+}
+addEventListener('pointercancel',()=>{if(mover)endMover();if(lasso){endLasso();coreText()}swipe=null;press=null});
 addEventListener('pointerup',e=>{
   press=null;
   const x=e.clientX,y=e.clientY;
+  if(mover){endMover();return}
+  if(swipe){
+    const sw=swipe,dx=x-sw.x,dy=y-sw.y;swipe=null;
+    if(Math.abs(dy)>60&&Math.abs(dy)>Math.abs(dx)*1.4&&performance.now()-sw.t<900){clickLock=performance.now()+300;wheelStep(Math.sign(dy),sw.x,sw.y);return}
+  }
   if(lasso){
     const n=sel.size;endLasso();
-    if(!n){if(carry)paste();coreText();return}
+    if(!n){coreText();return}
     openMenu(x,y,'sel');coreText();return;
   }
   if(!drag)return;
@@ -1283,6 +1383,7 @@ addEventListener('pointerup',e=>{
 document.addEventListener('click',e=>{
   if(!stage.contains(e.target)||performance.now()<clickLock||e.target.closest('input'))return;
   const it=domHit(e.target);if(!it)return;
+  if(it.node.pager){clickLock=performance.now()+300;goPage(it.node.pager);return}
   const t=it.node.link||it.node;
   if(carry&&t.dir&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){const p=wpos(it);clickLock=performance.now()+300;paste(t,p);return}
   if(e.shiftKey&&anchor){
@@ -1295,7 +1396,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('dblclick',e=>{
   if(!stage.contains(e.target)||performance.now()<clickLock||e.target.closest('input'))return;
-  const it=domHit(e.target);if(!it)return;
+  const it=domHit(e.target);if(!it||it.node.pager)return;
   if(inTrash(it.node)){sel.clear();sel.add(it.node);showProps([it.node],e.clientX,e.clientY);return}
   activate(it.node);
 });
@@ -1308,17 +1409,28 @@ BIN.addEventListener('click',()=>{if(performance.now()>=clickLock)openBin()});
 addEventListener('click',e=>{
   if(e.target.closest('#panel,#setBtn,#viewer,.wheel,#toast,#q,#menu,.core,#bin,#props,#dlg')||domHit(e.target))return;
   if(performance.now()<clickLock)return;
-  if(act){if(sel.size){sel.clear();ui()}return}
-  if(!srch)openRoot(e.clientX,e.clientY);
+  if(act&&poolAt(e.clientX,e.clientY)){if(sel.size){sel.clear();ui()}return}
+  if(sel.size){sel.clear();ui()}
+  deskDropAt(e.clientX,e.clientY);
 });
 addEventListener('contextmenu',e=>{
   if(e.target.closest('#panel,#viewer,#q,#menu,#dlg,#props'))return;
   e.preventDefault();
   if(e.target.closest('#bin')){openBin();return}
-  if(!act)return;
-  const it=domHit(e.target);
-  if(it){if(!sel.has(it.node)){sel.clear();sel.add(it.node);anchor=it.node;ui()}openMenu(e.clientX,e.clientY,'sel')}
-  else openMenu(e.clientX,e.clientY,'empty');
+  const x=e.clientX,y=e.clientY;
+  const it=act&&domHit(e.target);
+  if(it&&it.node.pager)return;
+  if(it){
+    if(!sel.has(it.node)){sel.clear();sel.add(it.node);anchor=it.node;ui()}
+    if(e.shiftKey&&WINOS){nativeMenu();return}
+    openMenu(x,y,'sel');return;
+  }
+  const p=act&&poolAt(x,y);
+  if(p){if(p!==F)focusPool(p);setAway(false);openMenu(x,y,'empty');return}
+  /* empty desktop: a Desktop drop opens right here, with the desktop's own menu */
+  if(sel.size){sel.clear();ui()}
+  deskDropAt(x,y);
+  if(act)openMenu(x,y,'empty');
 });
 document.addEventListener('mouseover',e=>{if(!stage.contains(e.target))return;const it=domHit(e.target);if(it&&it!==hov&&!drag&&!lasso){hov=it;coreText(it.node);schedulePeek(it)}});
 document.addEventListener('mouseout',e=>{if(hov&&stage.contains(e.target)&&!domHit(e.relatedTarget)){hov=null;hidePeek();if(!lasso)coreText()}});
@@ -1392,12 +1504,12 @@ addEventListener('keydown',e=>{
     else if(sel.size===1)activate([...sel][0]);
     return;
   }
-  if(e.key===' '){if(act&&kf>=0){e.preventDefault();const n=act.items[kf].node;sel.has(n)?sel.delete(n):sel.add(n);ui()}return}
+  if(e.key===' '){if(act&&kf>=0&&real(act.items[kf].node)){e.preventDefault();const n=act.items[kf].node;sel.has(n)?sel.delete(n):sel.add(n);ui()}return}
   if(e.key.length===1&&!e.altKey){e.preventDefault();Q.classList.add('on');Q.focus();Q.value+=e.key;Q.dispatchEvent(new Event('input'))}
 });
 
 /* ---- ayar paneli ---- */
-const iR=$('#iR'),iS=$('#iS'),iW=$('#iW'),iC=$('#iC'),iB=$('#iB'),iZ=$('#iZ'),iT=$('#iT'),iH=$('#iH'),iO=$('#iO'),iA=$('#iA'),iL=$('#iL');
+const iR=$('#iR'),iS=$('#iS'),iW=$('#iW'),iC=$('#iC'),iB=$('#iB'),iZ=$('#iZ'),iT=$('#iT'),iH=$('#iH'),iO=$('#iO'),iA=$('#iA');
 iO.checked=S.autoOpen;iR.value=S.radius;iS.value=S.spacing;iW.value=S.wave;iC.checked=S.click;iB.checked=S.badges;iZ.value=S.isz;iT.checked=S.thumbs;iH.checked=S.hidden;
 function syncOut(){$('#oR').textContent=S.radius+' px';$('#oS').textContent=S.spacing+' px';$('#oW').textContent=Math.round(S.wave*100)+'%';$('#oZ').textContent=Math.round(S.isz*100)+'%'}
 syncOut();
@@ -1415,14 +1527,12 @@ function onSet(e){
 function sysUI(st){
   if(!st)return;
   iA.checked=!!st.autostart;iA.disabled=!st.packaged||!st.isWin;
-  iL.checked=st.mode==='desktop';iL.disabled=!st.isWin;
   $('#sysNote').textContent=(st.isWin?'':'Not on Windows: desktop icons and Recycle Bin integration are off. ')+(st.isWin&&st.mode==='desktop'&&!st.layerOk?'Couldn’t attach to the desktop, running as a normal window. ':'')+'Turning it off brings your Windows desktop back exactly as it was. Your files are never touched. To turn it back on, click the Ripplefold icon next to the clock. · v'+st.version;
   document.body.classList.toggle('opaque',!(st.isWin&&st.mode==='desktop'));
 }
 su.sys('state').then(sysUI);
 su.on('sys-state',sysUI);
 iA.addEventListener('change',()=>su.sys('autostart',iA.checked).then(sysUI));
-iL.addEventListener('change',()=>su.sys('mode',iL.checked?'desktop':'window'));
 $('#offBtn').onclick=async()=>{
   togglePanel(false);
   if(await askConfirm('Turn off Ripplefold?','Turn off',false,'Your Windows desktop and icons come back exactly as they were. Your files are not touched. To turn it back on, click the Ripplefold icon next to the clock or open Ripplefold from the Start menu.'))su.sys('disable');
@@ -1435,7 +1545,7 @@ addEventListener('resize',()=>{size();relayoutAll()});
 const abs=p=>resolvePath('/'+String(p||'').replace(/^\/+/,''));
 const many=p=>[].concat(p).map(abs);
 window.desk={
-  state:()=>(stash(),{where:stack.filter(n=>!n.search).map(n=>n.name).join('/'),path:act?fsPath(act.node):null,items:act?act.items.map((it,i)=>({no:i+1,name:it.node.name,type:typeName(it.node),selected:sel.has(it.node)})):[],carrying:carry?carry.nodes.map(pth):[],drops:pools.filter(p=>p.act).map(p=>({where:p.stack.map(n=>n.name).join('/'),focused:p===F})),bin:TRASH.kids.map(n=>n.name)}),
+  state:()=>(stash(),{where:stack.filter(n=>!n.search).map(n=>n.name).join('/'),path:act?fsPath(act.node):null,items:act?act.items.filter(it=>real(it.node)).map((it,i)=>({no:i+1,name:it.node.name,type:typeName(it.node),selected:sel.has(it.node)})):[],carrying:carry?carry.nodes.map(pth):[],drops:pools.filter(p=>p.act).map(p=>({where:p.stack.map(n=>n.name).join('/'),focused:p===F})),bin:TRASH.kids.map(n=>n.name)}),
   ls:p=>{const n=p?abs(p):(here()||ROOT);return n&&n.dir?ordered(n).map(k=>({name:k.name,type:typeName(k),path:pth(k),fsPath:fsPath(k)})):null},
   cd:p=>{const n=abs(p);if(!n||!n.dir)return false;if(srch){srch=null;hideQ()}setStack(pathOf(n),.7,!!act);noteTrail();return pth(n)},
   open:p=>{const n=abs(p);if(!n)return false;if(n.dir)return window.desk.cd(p);if(srch){srch=null;hideQ()}setStack(pathOf(n.parent),.7,!!act);view(n);return true},
@@ -1460,7 +1570,7 @@ window.desk={
 /* ---- çizim döngüsü ---- */
 function drawGuides(p){
   const L=p===F?act:p.act;if(!L)return;
-  const foc=p===F,s=L.fit*p.s,a=foc?.07:.05;
+  const foc=p===F&&!p.away,s=L.fit*p.s,a=foc?.07:.03;
   c.lineWidth=1;c.strokeStyle=`rgba(190,235,250,${a})`;
   if(L.sp){
     c.beginPath();
@@ -1476,7 +1586,7 @@ function frame(now){
   stash();
   let moving=false;
   for(const p of pools){
-    const foc=p===F,ts=foc?(p.away?.78:1):.55;
+    const foc=p===F,ts=foc?(p.away?.8:1):.55;
     const dx=p.tgt.x-p.cur.x,dy=p.tgt.y-p.cur.y,ds=ts-p.s;
     if(Math.abs(dx)<.05&&Math.abs(dy)<.05&&Math.abs(ds)<.0005){p.cur.x=p.tgt.x;p.cur.y=p.tgt.y;p.s=ts}
     else{p.cur.x+=dx*.14;p.cur.y+=dy*.14;p.s+=ds*.14}
@@ -1499,8 +1609,8 @@ function frame(now){
     /* şeffaf: Windows duvar kâğıdı arkada görünür; çok hafif bir su tonu + okunurluk için damla çevresinde koyulaşma */
     c.clearRect(0,0,W,H);
     c.fillStyle='rgba(4,24,34,.06)';c.fillRect(0,0,W,H);
-    if(act){const r=(act.maxR+120)*act.fit,g=c.createRadialGradient(cur.x,cur.y,0,cur.x,cur.y,r);
-      g.addColorStop(0,'rgba(3,22,32,.42)');g.addColorStop(.7,'rgba(3,22,32,.26)');g.addColorStop(1,'rgba(3,22,32,0)');
+    if(act){const r=(act.maxR+120)*act.fit*F.s,g=c.createRadialGradient(cur.x,cur.y,0,cur.x,cur.y,r),k2=F.away?.4:1;
+      g.addColorStop(0,`rgba(3,22,32,${(.42*k2).toFixed(2)})`);g.addColorStop(.7,`rgba(3,22,32,${(.26*k2).toFixed(2)})`);g.addColorStop(1,'rgba(3,22,32,0)');
       c.fillStyle=g;c.fillRect(cur.x-r,cur.y-r,r*2,r*2)}
   }
   for(const p of pools)if(p!==F&&p.act){

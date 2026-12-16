@@ -35,6 +35,7 @@ const DEF = { enabled: true, autostart: true, mode: 'desktop', iconsHiddenByUs: 
 let S = Object.assign({}, DEF);
 function loadState() {
   try { S = Object.assign({}, DEF, JSON.parse(fs.readFileSync(statePath(), 'utf8').replace(/^﻿/, ''))); } catch { S = Object.assign({}, DEF); }
+  S.mode = 'desktop'; // the normal-window mode was removed in 0.4.0
 }
 function saveState() {
   try { fs.mkdirSync(path.dirname(statePath()), { recursive: true }); fs.writeFileSync(statePath(), JSON.stringify(S, null, 2)); } catch (e) { console.error(e); }
@@ -223,7 +224,6 @@ function updateTray() {
     { label: 'Bring Ripplefold to front', enabled: S.enabled, click: bringFront },
     { type: 'separator' },
     { label: 'Start with Windows', type: 'checkbox', checked: S.autostart, enabled: app.isPackaged, click: m => { S.autostart = m.checked; saveState(); if (S.enabled) applyAutostart(S.autostart); broadcast(); } },
-    { label: 'Desktop layer (off = normal window)', type: 'checkbox', checked: S.mode === 'desktop', enabled: isWin, click: m => { S.mode = m.checked ? 'desktop' : 'window'; saveState(); restartWindow(); } },
     { type: 'separator' },
     { label: 'Quit (back to Windows desktop)', click: quitApp }
   ]);
@@ -303,6 +303,17 @@ function setupIpc() {
     } catch (err) { e.returnValue = { ok: false, err: FS.errMsg(err), code: err && err.code }; }
   });
   ipcMain.handle('fs', async (_e, op, ...args) => {
+    if (op === 'foreignAt') return { ok: true, v: W.foreignAtCursor(win) };
+    if (op === 'dragOut') {
+      // hand the files to a real Windows drag, so they can be dropped into Explorer, mail, browsers…
+      const files = [].concat(args[0] || []).filter(p => typeof p === 'string' && fs.existsSync(p));
+      if (!files.length || !win || win.isDestroyed()) return { ok: true, v: false };
+      let icon = null;
+      try { icon = await app.getFileIcon(files[0], { size: 'normal' }); } catch { icon = null; }
+      if (!icon || icon.isEmpty()) icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'tray.png'));
+      setImmediate(() => { try { win.webContents.startDrag({ file: files[0], files, icon }); } catch (e) { console.error('[drag]', e); } });
+      return { ok: true, v: true };
+    }
     try {
       if (!FS.ASYNC[op]) throw new Error('unknown operation ' + op);
       return { ok: true, v: await FS.ASYNC[op](...args) };
@@ -313,7 +324,6 @@ function setupIpc() {
     if (op === 'disable') { setTimeout(disable, 60); return true; }
     if (op === 'quit') { setTimeout(quitApp, 60); return true; }
     if (op === 'autostart') { S.autostart = !!arg; saveState(); if (S.enabled) applyAutostart(S.autostart); updateTray(); return sysState(); }
-    if (op === 'mode') { S.mode = arg === 'window' ? 'window' : 'desktop'; saveState(); setTimeout(restartWindow, 60); return true; }
     return null;
   });
   FS.setNotifier(p => { if (win && !win.isDestroyed()) win.webContents.send('fs-changed', p); });
