@@ -1,7 +1,7 @@
 {
   "name": "ripplefold",
   "productName": "Ripplefold",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "A water-surface desktop: your desktop folders as drops, on top of your own wallpaper. Fully reversible.",
   "main": "main/main.js",
   "author": "Yunus",

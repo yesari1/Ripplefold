@@ -110,13 +110,18 @@ function applyAutostart(on) {
 /* ---------- pencere ---------- */
 let tray = null, quitting = false, allowFront = false, guardT = 0;
 /* One water window per monitor: every screen gets its own drops. */
-const wins = new Map(); // display id -> { w, owner, layerOk }
-const allWins = () => [...wins.values()].map(e => e.w).filter(w => w && !w.isDestroyed());
+const wins = new Map(); // display id -> { w, owner, layerOk, primary, ready }
+const allWins = () => [...wins.values()].filter(e => e.ready).map(e => e.w).filter(w => w && !w.isDestroyed());
 const winOf = wc => BrowserWindow.fromWebContents(wc);
+
+/* Displays whose window could not be placed on them: left alone for the rest of this run, so a failure
+   can never turn into windows appearing, jumping or disappearing in a loop. */
+const failedDisplays = new Set();
+const primaryId = () => screen.getPrimaryDisplay().id;
 
 function createWindow(d) {
   const desktop = S.mode === 'desktop' && isWin;
-  const b = d.workArea, primary = d.id === screen.getPrimaryDisplay().id;
+  const b = d.workArea, primary = d.id === primaryId();
   const w = new BrowserWindow({
     x: b.x, y: b.y, width: b.width, height: b.height,
     frame: !desktop, resizable: !desktop, movable: !desktop, minimizable: !desktop, maximizable: !desktop,
@@ -126,7 +131,7 @@ function createWindow(d) {
     title: 'Ripplefold', icon: path.join(__dirname, '..', 'assets', 'icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
-  const ent = { w, owner: 0, layerOk: false, id: d.id };
+  const ent = { w, owner: 0, layerOk: false, id: d.id, primary, ready: false };
   wins.set(d.id, ent);
   w.removeMenu();
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -139,57 +144,80 @@ function createWindow(d) {
   w.on('closed', () => {
     if (wins.get(d.id) !== ent) return;
     wins.delete(d.id);
-    if (!quitting && S.enabled) setTimeout(() => { if (S.enabled && !quitting) syncWindows(); }, 800);
+    if (!quitting && S.enabled && !failedDisplays.has(d.id)) setTimeout(() => { if (S.enabled && !quitting) syncWindows(); }, 800);
   });
   if (desktop) {
     w.on('minimize', () => { w.restore(); });
     w.on('blur', () => { allowFront = false; for (const x of allWins()) W.pushToBottom(x); });
   } else if (primary) w.maximize();
 
-  w.once('ready-to-show', () => {
+  const attach = () => {
+    ent.owner = W.attachToDesktop(w);
+    ent.layerOk = !!ent.owner;
+    if (ent.layerOk) W.keepAtBottom(w, () => allowFront);
+    else console.warn('[layer] could not attach to the desktop, running as a normal window');
+  };
+  w.once('ready-to-show', async () => {
     if (w.isDestroyed() || wins.get(d.id) !== ent) return;
-    if (desktop) {
-      w.showInactive();
-      placeOn(w, d, null);
-      ent.owner = W.attachToDesktop(w);
-      ent.layerOk = !!ent.owner;
-      if (ent.layerOk) W.keepAtBottom(w, () => allowFront);
-      else console.warn('[layer] could not attach to the desktop, running as a normal window');
-      broadcast();
-    } else w.show();
+    if (!desktop) { w.show(); ent.ready = true; return; }
+    if (primary) {
+      w.setBounds(d.workArea);
+      w.showInactive(); attach(); ent.ready = true; broadcast();
+      return;
+    }
+    // another monitor: place it while it is still hidden, check where it really is, show it only if right
+    const ok = await placeSecondary(w, d);
+    if (w.isDestroyed() || wins.get(d.id) !== ent) return;
+    if (!ok) {
+      console.warn('[screens] could not place a window on display', d.id, '- this screen keeps the normal Windows desktop');
+      failedDisplays.add(d.id); wins.delete(d.id); quitting = true; try { w.destroy(); } catch { /* */ } quitting = false;
+      return;
+    }
+    w.showInactive();
+    await new Promise(r => setTimeout(r, 150));
+    if (w.isDestroyed()) return;
+    // showing can trigger a DPI change: make sure it still covers its own monitor, once
+    if (!(await placeSecondary(w, d))) {
+      failedDisplays.add(d.id); wins.delete(d.id); quitting = true; try { w.destroy(); } catch { /* */ } quitting = false;
+      return;
+    }
+    attach(); ent.ready = true; broadcast();
   });
   w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { query: { primary: primary ? '1' : '0' } });
 }
 
-/* Put a water window over its monitor's work area.
-   With monitors at different scale settings, the first setBounds across the boundary lands with the
-   wrong scale; Electron settles on the second one. Corrections are only made when the window is really
-   on the wrong monitor or clearly the wrong size, and never more than a few times a minute, so the
-   window can't bounce between screens. */
-function onRightPlace(w, d) {
-  const b = w.getBounds(), a = d.workArea;
-  if (screen.getDisplayMatching(b).id !== d.id) return false;
-  return Math.abs(b.x - a.x) <= 4 && Math.abs(b.y - a.y) <= 4 && Math.abs(b.width - a.width) <= 8 && Math.abs(b.height - a.height) <= 8;
-}
-function placeOn(w, d, ent) {
-  if (w.isDestroyed() || onRightPlace(w, d)) return;
-  const now = Date.now();
-  if (ent) {
-    ent.fixes = (ent.fixes || []).filter(t => now - t < 60000);
-    if (ent.fixes.length >= 3) return;
-    ent.fixes.push(now);
+/* Put a window exactly over another monitor's work area, using the monitor's real pixel rectangle that
+   Windows reports. Tried at most twice; true only if the window really ended up on that monitor and not
+   on the primary one. */
+async function placeSecondary(w, d) {
+  if (!isWin) { w.setBounds(d.workArea); return true; }
+  const c = screen.dipToScreenPoint({ x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y + d.bounds.height / 2 });
+  const mon = W.monitorAt(c.x, c.y);
+  if (!mon || mon.primary) return false;
+  for (let k = 0; k < 2; k++) {
+    if (w.isDestroyed()) return false;
+    const cur = W.monitorOf(w), r = W.getRect(w);
+    const right = cur && cur.h === mon.h && r && r.x === mon.work.x && r.y === mon.work.y && r.width === mon.work.width && r.height === mon.work.height;
+    if (right) return true;
+    W.setRect(w, mon.work);
+    await new Promise(res => setTimeout(res, 250)); // the DPI change of the move settles here
   }
-  w.setBounds(d.workArea);
-  setTimeout(() => { if (!w.isDestroyed() && !onRightPlace(w, d)) w.setBounds(d.workArea); }, 120);
+  if (w.isDestroyed()) return false;
+  const cur = W.monitorOf(w);
+  return !!(cur && cur.h === mon.h && !cur.primary);
 }
+
 const displayOf = id => screen.getAllDisplays().find(d => d.id === id) || screen.getPrimaryDisplay();
-/* open a window on every monitor, close the ones whose monitor is gone */
+/* open a window on every monitor (the primary one first), close the ones whose monitor is gone */
 function syncWindows() {
   if (!S.enabled || quitting) return;
-  const ds = S.mode === 'desktop' && isWin ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
-  const ids = new Set(ds.map(d => d.id));
-  for (const [id, e] of wins) if (!ids.has(id)) { wins.delete(id); quitting = true; try { e.w.destroy(); } catch { /* */ } quitting = false; }
-  for (const d of ds) if (!wins.has(d.id)) createWindow(d);
+  const all = S.mode === 'desktop' && isWin ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
+  const ids = new Set(all.map(d => d.id));
+  for (const [id, e] of wins) if (!ids.has(id) || (e.primary && id !== primaryId())) { wins.delete(id); quitting = true; try { e.w.destroy(); } catch { /* */ } quitting = false; }
+  for (const id of [...failedDisplays]) if (!ids.has(id)) failedDisplays.delete(id);
+  const pid = primaryId();
+  if (!wins.has(pid)) createWindow(all.find(d => d.id === pid) || all[0]);
+  for (const d of all) if (d.id !== pid && !wins.has(d.id) && !failedDisplays.has(d.id)) createWindow(d);
 }
 
 function guard() {
@@ -197,15 +225,25 @@ function guard() {
   syncWindows();
   if (S.iconsHiddenByUs && W.iconsVisible()) W.setIconsVisible(false);
   if (!allowFront) for (const x of allWins()) W.pushToBottom(x);
-  for (const d of screen.getAllDisplays()) {
-    const e = wins.get(d.id);
-    if (!e || e.w.isDestroyed()) continue;
+  const pd = screen.getPrimaryDisplay(), pe = wins.get(pd.id);
+  for (const e of wins.values()) {
+    if (!e.ready || e.w.isDestroyed()) continue;
     // Explorer yeniden başladıysa: yeniden bağlan
     if (S.mode === 'desktop' && (!e.owner || !W.isAlive(e.owner) || W.ownerOf(e.w) !== e.owner)) {
       e.owner = W.attachToDesktop(e.w);
       if (e.owner && !e.layerOk) { e.layerOk = true; W.keepAtBottom(e.w, () => allowFront); }
     }
-    if (S.mode === 'desktop') placeOn(e.w, d, e);
+  }
+  // only the primary window is ever kept in place here (as in 0.4.0); other screens are placed once
+  if (pe && pe.ready && S.mode === 'desktop') {
+    const b = pe.w.getBounds(), a = pd.workArea;
+    if (b.x !== a.x || b.y !== a.y || b.width !== a.width || b.height !== a.height) pe.w.setBounds(a);
+  }
+  // a secondary window that drifted onto the primary screen would cover it: remove it instead
+  for (const e of [...wins.values()]) {
+    if (e.primary || !e.ready || e.w.isDestroyed()) continue;
+    const m = W.monitorOf(e.w);
+    if (m && m.primary) { failedDisplays.add(e.id); wins.delete(e.id); quitting = true; try { e.w.destroy(); } catch { /* */ } quitting = false; }
   }
 }
 
