@@ -150,7 +150,7 @@ function createWindow(d) {
     if (w.isDestroyed() || wins.get(d.id) !== ent) return;
     if (desktop) {
       w.showInactive();
-      placeOn(w, d);
+      placeOn(w, d, null);
       ent.owner = W.attachToDesktop(w);
       ent.layerOk = !!ent.owner;
       if (ent.layerOk) W.keepAtBottom(w, () => allowFront);
@@ -161,15 +161,26 @@ function createWindow(d) {
   w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { query: { primary: primary ? '1' : '0' } });
 }
 
-/* put a water window exactly over its monitor's work area, in physical pixels */
-function physArea(d) {
-  if (!isWin) return d.workArea;
-  try { return screen.dipToScreenRect(null, d.workArea); } catch { return d.workArea; }
+/* Put a water window over its monitor's work area.
+   With monitors at different scale settings, the first setBounds across the boundary lands with the
+   wrong scale; Electron settles on the second one. Corrections are only made when the window is really
+   on the wrong monitor or clearly the wrong size, and never more than a few times a minute, so the
+   window can't bounce between screens. */
+function onRightPlace(w, d) {
+  const b = w.getBounds(), a = d.workArea;
+  if (screen.getDisplayMatching(b).id !== d.id) return false;
+  return Math.abs(b.x - a.x) <= 4 && Math.abs(b.y - a.y) <= 4 && Math.abs(b.width - a.width) <= 8 && Math.abs(b.height - a.height) <= 8;
 }
-function placeOn(w, d) {
-  if (!isWin) { w.setBounds(d.workArea); return; }
-  const want = physArea(d), cur = W.getRect(w);
-  if (!cur || cur.x !== want.x || cur.y !== want.y || cur.width !== want.width || cur.height !== want.height) W.setRect(w, want);
+function placeOn(w, d, ent) {
+  if (w.isDestroyed() || onRightPlace(w, d)) return;
+  const now = Date.now();
+  if (ent) {
+    ent.fixes = (ent.fixes || []).filter(t => now - t < 60000);
+    if (ent.fixes.length >= 3) return;
+    ent.fixes.push(now);
+  }
+  w.setBounds(d.workArea);
+  setTimeout(() => { if (!w.isDestroyed() && !onRightPlace(w, d)) w.setBounds(d.workArea); }, 120);
 }
 const displayOf = id => screen.getAllDisplays().find(d => d.id === id) || screen.getPrimaryDisplay();
 /* open a window on every monitor, close the ones whose monitor is gone */
@@ -194,7 +205,7 @@ function guard() {
       e.owner = W.attachToDesktop(e.w);
       if (e.owner && !e.layerOk) { e.layerOk = true; W.keepAtBottom(e.w, () => allowFront); }
     }
-    if (S.mode === 'desktop') placeOn(e.w, d);
+    if (S.mode === 'desktop') placeOn(e.w, d, e);
   }
 }
 
