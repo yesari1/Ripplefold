@@ -34,6 +34,9 @@ function load() {
       SetWindowLongPtrW: user32.func('intptr_t __stdcall SetWindowLongPtrW(intptr_t hwnd, int index, intptr_t value)'),
       SetWindowPos: user32.func('bool __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int cx, int cy, uint32_t flags)'),
       GetFileAttributesW: kernel32.func('uint32_t __stdcall GetFileAttributesW(str16 path)'),
+      MonitorFromWindow: user32.func('intptr_t __stdcall MonitorFromWindow(intptr_t hwnd, uint32_t flags)'),
+      MonitorFromPoint: user32.func('intptr_t __stdcall MonitorFromPoint(RF_PT pt, uint32_t flags)'),
+      GetMonitorInfoW: user32.func('bool __stdcall GetMonitorInfoW(intptr_t hmon, _Inout_ void *mi)'),
       GetWindowRect: user32.func('bool __stdcall GetWindowRect(intptr_t hwnd, _Out_ RF_RECT *r)'),
       GetCursorPos: user32.func('bool __stdcall GetCursorPos(_Out_ RF_PT *p)'),
       WindowFromPoint: user32.func('intptr_t __stdcall WindowFromPoint(RF_PT p)'),
@@ -211,12 +214,23 @@ function setRect(win, r) {
   if (!a) return false;
   return a.SetWindowPos(hwndOf(win), 0, r.x, r.y, r.width, r.height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
+/* Monitors in real (physical) pixels, straight from Windows: no DPI math involved. */
+function monInfo(h) {
+  const a = load();
+  if (!a || !h) return null;
+  const b = Buffer.alloc(40); b.writeUInt32LE(40, 0);
+  if (!a.GetMonitorInfoW(h, b)) return null;
+  const rc = o => ({ x: b.readInt32LE(o), y: b.readInt32LE(o + 4), width: b.readInt32LE(o + 8) - b.readInt32LE(o), height: b.readInt32LE(o + 12) - b.readInt32LE(o + 4) });
+  return { h, monitor: rc(4), work: rc(20), primary: !!(b.readUInt32LE(36) & 1) };
+}
+function monitorAt(px, py) { const a = load(); return a ? monInfo(a.MonitorFromPoint({ x: Math.round(px), y: Math.round(py) }, 2)) : null; }
+function monitorOf(win) { const a = load(); return a ? monInfo(a.MonitorFromWindow(hwndOf(win), 2)) : null; }
 function allowForeground() {
   const a = load();
   if (a) try { a.AllowSetForegroundWindow(0xFFFFFFFF); } catch { /* */ }
 }
 
 module.exports = {
-  isWin, foreignAtCursor, allowForeground, mouseDown, getRect, setRect, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
+  isWin, foreignAtCursor, allowForeground, mouseDown, getRect, setRect, monitorAt, monitorOf, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
   attachToDesktop, ownerOf, isAlive, pushToBottom, keepAtBottom, bringFront, attrs, hwndOf
 };
