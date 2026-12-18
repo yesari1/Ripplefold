@@ -139,7 +139,7 @@ function createWindow(d) {
     title: 'Ripplefold', icon: path.join(__dirname, '..', 'assets', 'icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
-  const ent = { w, owner: 0, layerOk: false, id: d.id, primary, ready: false };
+  const ent = { w, owner: 0, layerOk: false, id: d.id, primary, ready: false, lock: null, hooked: false, blocked: 0 };
   wins.set(d.id, ent);
   w.removeMenu();
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -162,7 +162,7 @@ function createWindow(d) {
   const attach = () => {
     ent.owner = W.attachToDesktop(w);
     ent.layerOk = !!ent.owner;
-    if (ent.layerOk) W.keepAtBottom(w, () => allowFront);
+    if (ent.layerOk) hook(ent);
     else console.warn('[layer] could not attach to the desktop, running as a normal window');
   };
   w.once('ready-to-show', async () => {
@@ -185,6 +185,7 @@ function createWindow(d) {
     if (w.isDestroyed()) return;
     // showing can trigger a DPI change: make sure it still covers its own monitor, once
     if (!(await placeSecondary(w, d))) { placeFailed(d.id, ent); return; }
+    ent.lock = W.getRect(w); // from now on nothing may move this window off its monitor
     attach();
     slog('shown on display', d.id, 'rect', W.getRect(w));
     ent.ready = true; broadcast();
@@ -261,6 +262,13 @@ async function placeSecondary(w, d) {
   return false;
 }
 
+/* z-order hook (stay at the bottom) and, for other monitors, the position lock */
+function hook(ent) {
+  if (ent.hooked) return;
+  ent.hooked = true;
+  W.keepAtBottom(ent.w, () => allowFront, () => ent.lock, m => { if (ent.blocked++ < 20) slog('blocked a move of display', ent.id, m); });
+}
+
 const displayOf = id => screen.getAllDisplays().find(d => d.id === id) || screen.getPrimaryDisplay();
 /* open a window on every monitor (the primary one first), close the ones whose monitor is gone */
 function syncWindows() {
@@ -285,7 +293,7 @@ function guard() {
     // Explorer yeniden başladıysa: yeniden bağlan
     if (S.mode === 'desktop' && (!e.owner || !W.isAlive(e.owner) || W.ownerOf(e.w) !== e.owner)) {
       e.owner = W.attachToDesktop(e.w);
-      if (e.owner && !e.layerOk) { e.layerOk = true; W.keepAtBottom(e.w, () => allowFront); }
+      if (e.owner && !e.layerOk) { e.layerOk = true; hook(e); }
     }
   }
   // only the primary window is ever kept in place here (as in 0.4.0); other screens are placed once
@@ -293,11 +301,16 @@ function guard() {
     const b = pe.w.getBounds(), a = pd.workArea;
     if (b.x !== a.x || b.y !== a.y || b.width !== a.width || b.height !== a.height) pe.w.setBounds(a);
   }
-  // a secondary window that drifted onto the primary screen would cover it: remove it instead
-  for (const e of [...wins.values()]) {
-    if (e.primary || !e.ready || e.w.isDestroyed()) continue;
-    const m = W.monitorOf(e.w);
-    if (m && m.primary) { slog('window of display', e.id, 'drifted onto the primary screen'); placeFailed(e.id, e); }
+  // a secondary window that still ended up off its place: put it back (logged, a few times a minute at most)
+  for (const e of wins.values()) {
+    if (e.primary || !e.ready || !e.lock || e.w.isDestroyed()) continue;
+    const r = W.getRect(e.w), L = e.lock;
+    if (r && (r.x !== L.x || r.y !== L.y || r.width !== L.width || r.height !== L.height)) {
+      const now = Date.now();
+      e.fixes = (e.fixes || []).filter(t => now - t < 60000);
+      slog('display', e.id, 'window at', r, 'should be', L, 'fixes in last minute', e.fixes.length);
+      if (e.fixes.length < 5) { e.fixes.push(now); W.setRect(e.w, L); }
+    }
   }
 }
 
