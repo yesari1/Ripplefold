@@ -167,12 +167,12 @@ function keepAtBottom(win, allowFront, onMsg) {
   });
 }
 
-function bringFront(win) {
+function bringFront(win, focus = true) {
   const a = load();
-  if (!a) { win.show(); win.focus(); return; }
+  if (!a) { win.show(); if (focus) win.focus(); return; }
   const HWND_TOP = 0;
-  a.SetWindowPos(hwndOf(win), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-  win.focus();
+  a.SetWindowPos(hwndOf(win), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | (focus ? 0 : SWP_NOACTIVATE));
+  if (focus) win.focus();
 }
 
 const FILE_ATTRIBUTE_HIDDEN = 0x2, FILE_ATTRIBUTE_SYSTEM = 0x4;
