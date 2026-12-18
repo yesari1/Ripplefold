@@ -10,7 +10,8 @@
  *  - Önceki durum durum.json'a yazılır. Uygulama çökse bile bir bekçi (watchdog) süreci simgeleri geri getirir;
  *    bir sonraki açılışta da kontrol edilir.
  */
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, protocol, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, protocol, screen, crashReporter } = require('electron');
+try { crashReporter.start({ uploadToServer: false }); } catch { /* */ } // crash dumps stay local, in %APPDATA%\\Ripplefold\\Crashpad
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -144,7 +145,7 @@ function createWindow(d) {
   w.removeMenu();
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', e => e.preventDefault());
-  w.webContents.on('render-process-gone', () => { if (!w.isDestroyed()) w.reload(); });
+  w.webContents.on('render-process-gone', (_e, det) => { slog('renderer gone', d.id, det); if (!w.isDestroyed()) w.reload(); });
   w.on('close', e => { if (!quitting && desktop) e.preventDefault(); });
   // Windows kapanırken / oturum kapatılırken engel olma, simgeleri geri ver
   w.on('query-session-end', () => { quitting = true; restoreNativeIcons(); });
@@ -185,8 +186,11 @@ function createWindow(d) {
     if (w.isDestroyed()) return;
     // showing can trigger a DPI change: make sure it still covers its own monitor, once
     if (!(await placeSecondary(w, d))) { placeFailed(d.id, ent); return; }
-    ent.lock = W.getRect(w); // from now on nothing may move this window off its monitor
-    attach();
+    ent.lock = W.getRect(w); // where it belongs; the guard puts it back if something moves it
+    // not owned by the desktop window (that is what hid it on this screen); kept at the bottom only
+    ent.layerOk = true; hook(ent); W.pushToBottom(w);
+    for (const ev of ['hide', 'minimize', 'show', 'restore']) w.on(ev, () => slog('event', ev, 'display', d.id, W.getRect(w)));
+    w.on('hide', () => setTimeout(() => { if (!w.isDestroyed() && !quitting && S.enabled && !w.isVisible()) { w.showInactive(); W.pushToBottom(w); } }, 300));
     slog('shown on display', d.id, 'rect', W.getRect(w));
     ent.ready = true; broadcast();
   });
@@ -266,7 +270,9 @@ async function placeSecondary(w, d) {
 function hook(ent) {
   if (ent.hooked) return;
   ent.hooked = true;
-  W.keepAtBottom(ent.w, () => allowFront, () => ent.lock, m => { if (ent.blocked++ < 20) slog('blocked a move of display', ent.id, m); });
+  // log what Windows does to another monitor's window (moves, hides, state changes); first 40 only
+  const onMsg = ent.primary ? null : m => { if (((m.flags & 0x3) !== 0x3 || (m.flags & 0x8080)) && ent.blocked++ < 40) slog('poschanging', ent.id, m); };
+  W.keepAtBottom(ent.w, () => allowFront, onMsg);
 }
 
 const displayOf = id => screen.getAllDisplays().find(d => d.id === id) || screen.getPrimaryDisplay();
@@ -291,7 +297,7 @@ function guard() {
   for (const e of wins.values()) {
     if (!e.ready || e.w.isDestroyed()) continue;
     // Explorer yeniden başladıysa: yeniden bağlan
-    if (S.mode === 'desktop' && (!e.owner || !W.isAlive(e.owner) || W.ownerOf(e.w) !== e.owner)) {
+    if (S.mode === 'desktop' && e.primary && (!e.owner || !W.isAlive(e.owner) || W.ownerOf(e.w) !== e.owner)) {
       e.owner = W.attachToDesktop(e.w);
       if (e.owner && !e.layerOk) { e.layerOk = true; hook(e); }
     }
@@ -309,7 +315,7 @@ function guard() {
       const now = Date.now();
       e.fixes = (e.fixes || []).filter(t => now - t < 60000);
       slog('display', e.id, 'window at', r, 'should be', L, 'fixes in last minute', e.fixes.length);
-      if (e.fixes.length < 5) { e.fixes.push(now); W.setRect(e.w, L); }
+      if (e.fixes.length < 5) { e.fixes.push(now); if (e.w.isMinimized()) e.w.restore(); W.setRect(e.w, L); }
     }
   }
 }
@@ -504,7 +510,8 @@ app.on('window-all-closed', e => { /* tepside kalmaya devam */ });
 app.on('before-quit', () => { quitting = true; restoreNativeIcons(); });
 process.on('exit', () => { try { restoreNativeIcons(); } catch { /* */ } });
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { try { restoreNativeIcons(); } catch { /* */ } process.exit(0); });
-process.on('uncaughtException', err => { console.error(err); try { restoreNativeIcons(); } catch { /* */ } });
+app.on('child-process-gone', (_e, det) => slog('child process gone', det));
+process.on('uncaughtException', err => { console.error(err); try { slog('uncaught', String(err && err.stack || err)); } catch { /* */ } try { restoreNativeIcons(); } catch { /* */ } });
 
 app.whenReady().then(() => {
   loadState();
