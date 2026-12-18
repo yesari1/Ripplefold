@@ -32,3 +32,7 @@ npm run dist       # build dist/Ripplefold-Setup-<version>.exe (electron-builder
 | `installer/ripplefold.nsi` | NSIS installer (restores icons on uninstall, removes the old "Su Masaüstü" build) |
 
 State lives in `%APPDATA%\Ripplefold\state.json`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The Outfit font in `renderer/fonts` is under the SIL Open Font License (OFL.txt).
