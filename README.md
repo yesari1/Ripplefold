@@ -66,6 +66,21 @@ Get `Ripplefold-Setup-<version>.exe` from [Releases](../../releases/latest) and 
 
 The gear menu also has **Start with Windows**. *This PC* on the Desktop drop lists all your drives.
 
+## Roadmap
+
+Ideas for what comes next. Suggestions and pull requests are welcome.
+
+- Automatic updates
+- Accessibility: screen reader labels, high-contrast mode
+- Settings for ring spacing, icon size and how much other drops dim
+- A hotkey to show or hide Ripplefold
+- Pinned drops that open in the same place at every start
+- More languages
+
+## Contributing
+
+Bug reports and ideas: open an [issue](../../issues). Code: fork, make your change, and open a pull request. `npm start` runs the app from source (Windows needed for the desktop layer).
+
 ## Development
 
 ```
