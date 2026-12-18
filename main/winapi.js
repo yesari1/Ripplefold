@@ -47,6 +47,11 @@ function load() {
       ReadMem: kernel32.func('RtlMoveMemory', 'void', ['void *', 'intptr_t', 'size_t']),
       WriteMem: kernel32.func('RtlMoveMemory', 'void', ['intptr_t', 'void *', 'size_t'])
     };
+    // optional: a failure here must never take the rest of the Windows bridge down
+    try {
+      koffi.proto('bool __stdcall RF_MonEnum(intptr_t hmon, intptr_t hdc, void *rc, intptr_t data)');
+      api.EnumDisplayMonitors = user32.func('bool __stdcall EnumDisplayMonitors(intptr_t hdc, void *clip, RF_MonEnum *cb, intptr_t data)');
+    } catch (e) { console.error('[winapi] EnumDisplayMonitors:', e); }
   } catch (e) {
     console.error('[winapi] koffi yüklenemedi:', e);
     api = null;
@@ -225,12 +230,20 @@ function monInfo(h) {
 }
 function monitorAt(px, py) { const a = load(); return a ? monInfo(a.MonitorFromPoint({ x: Math.round(px), y: Math.round(py) }, 2)) : null; }
 function monitorOf(win) { const a = load(); return a ? monInfo(a.MonitorFromWindow(hwndOf(win), 2)) : null; }
+/* every monitor Windows knows, in physical pixels */
+function monitors() {
+  const a = load();
+  if (!a || !a.EnumDisplayMonitors) return [];
+  const hs = [];
+  try { a.EnumDisplayMonitors(0, null, h => { hs.push(h); return true; }, 0); } catch (e) { return []; }
+  return hs.map(monInfo).filter(Boolean);
+}
 function allowForeground() {
   const a = load();
   if (a) try { a.AllowSetForegroundWindow(0xFFFFFFFF); } catch { /* */ }
 }
 
 module.exports = {
-  isWin, foreignAtCursor, allowForeground, mouseDown, getRect, setRect, monitorAt, monitorOf, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
+  isWin, foreignAtCursor, allowForeground, mouseDown, getRect, setRect, monitorAt, monitorOf, monitors, available: () => !!load(), findDesktop, iconsVisible, setIconsVisible,
   attachToDesktop, ownerOf, isAlive, pushToBottom, keepAtBottom, bringFront, attrs, hwndOf
 };

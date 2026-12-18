@@ -117,6 +117,14 @@ const winOf = wc => BrowserWindow.fromWebContents(wc);
 /* Displays whose window could not be placed on them: left alone for the rest of this run, so a failure
    can never turn into windows appearing, jumping or disappearing in a loop. */
 const failedDisplays = new Set();
+const failCount = new Map(); // display id -> failed placements; retried a few times, then left alone
+function placeFailed(id, ent) {
+  const n = (failCount.get(id) || 0) + 1; failCount.set(id, n);
+  slog('placement failed', id, 'count', n);
+  if (wins.get(id) === ent) wins.delete(id); quitting = true; try { ent.w.destroy(); } catch { /* */ } quitting = false;
+  if (n < 3) setTimeout(() => { if (S.enabled && !quitting) syncWindows(); }, 2000);
+  else failedDisplays.add(id);
+}
 const primaryId = () => screen.getPrimaryDisplay().id;
 
 function createWindow(d) {
@@ -169,42 +177,88 @@ function createWindow(d) {
     const ok = await placeSecondary(w, d);
     if (w.isDestroyed() || wins.get(d.id) !== ent) return;
     if (!ok) {
-      console.warn('[screens] could not place a window on display', d.id, '- this screen keeps the normal Windows desktop');
-      failedDisplays.add(d.id); wins.delete(d.id); quitting = true; try { w.destroy(); } catch { /* */ } quitting = false;
+      placeFailed(d.id, ent);
       return;
     }
     w.showInactive();
     await new Promise(r => setTimeout(r, 150));
     if (w.isDestroyed()) return;
     // showing can trigger a DPI change: make sure it still covers its own monitor, once
-    if (!(await placeSecondary(w, d))) {
-      failedDisplays.add(d.id); wins.delete(d.id); quitting = true; try { w.destroy(); } catch { /* */ } quitting = false;
-      return;
-    }
-    attach(); ent.ready = true; broadcast();
+    if (!(await placeSecondary(w, d))) { placeFailed(d.id, ent); return; }
+    attach();
+    slog('shown on display', d.id, 'rect', W.getRect(w));
+    ent.ready = true; broadcast();
   });
   w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { query: { primary: primary ? '1' : '0' } });
 }
 
-/* Put a window exactly over another monitor's work area, using the monitor's real pixel rectangle that
-   Windows reports. Tried at most twice; true only if the window really ended up on that monitor and not
-   on the primary one. */
+/* Small log of how the other screens were placed: %APPDATA%\\Ripplefold\\screens.log */
+let slogStarted = false;
+function slog(...m) {
+  try {
+    const f = path.join(app.getPath('userData'), 'screens.log');
+    const line = new Date().toISOString() + ' ' + m.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') + '\n';
+    if (!slogStarted) { slogStarted = true; fs.writeFileSync(f, line); } else fs.appendFileSync(f, line);
+  } catch { /* */ }
+}
+
+/* Which real monitor a display is: Windows' own list (physical pixels), matched by size and by which
+   side of the primary screen it is on. No DPI conversion that could point at the wrong screen. */
+function monitorFor(d) {
+  const mons = W.monitors();
+  const pm = mons.find(m => m.primary), pd = screen.getPrimaryDisplay();
+  const others = mons.filter(m => !m.primary);
+  if (others.length) {
+    const sw = Math.round(d.bounds.width * d.scaleFactor), sh = Math.round(d.bounds.height * d.scaleFactor);
+    const sgn = v => (v > 0) - (v < 0);
+    let best = null, bs = -1;
+    for (const m of others) {
+      let sc = 0;
+      if (Math.abs(m.monitor.width - sw) <= 2 && Math.abs(m.monitor.height - sh) <= 2) sc += 4;
+      if (pm) {
+        if (sgn(m.monitor.x - pm.monitor.x) === sgn(d.bounds.x - pd.bounds.x)) sc += 2;
+        if (sgn(m.monitor.y - pm.monitor.y) === sgn(d.bounds.y - pd.bounds.y)) sc += 1;
+      }
+      if (sc > bs) { bs = sc; best = m; }
+    }
+    if (best) return best;
+  }
+  const c = screen.dipToScreenPoint({ x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y + d.bounds.height / 2 });
+  const m = W.monitorAt(c.x, c.y);
+  return m && !m.primary ? m : null;
+}
+
+/* Put a window over another monitor's work area in real pixels. Lenient: it counts as placed as soon as
+   Windows says the window is on that monitor; the exact size is then fixed once more on that monitor. */
 async function placeSecondary(w, d) {
   if (!isWin) { w.setBounds(d.workArea); return true; }
-  const c = screen.dipToScreenPoint({ x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y + d.bounds.height / 2 });
-  const mon = W.monitorAt(c.x, c.y);
-  if (!mon || mon.primary) return false;
-  for (let k = 0; k < 2; k++) {
-    if (w.isDestroyed()) return false;
-    const cur = W.monitorOf(w), r = W.getRect(w);
-    const right = cur && cur.h === mon.h && r && r.x === mon.work.x && r.y === mon.work.y && r.width === mon.work.width && r.height === mon.work.height;
-    if (right) return true;
-    W.setRect(w, mon.work);
-    await new Promise(res => setTimeout(res, 250)); // the DPI change of the move settles here
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const mon = monitorFor(d);
+  slog('display', { id: d.id, bounds: d.bounds, work: d.workArea, scale: d.scaleFactor }, 'monitor', mon && { mon: mon.monitor, work: mon.work });
+  if (!mon) {
+    // no native monitor info: let Electron place it and accept it if it is not on the primary screen
+    for (let k = 0; k < 2 && !w.isDestroyed(); k++) { w.setBounds(d.workArea); await wait(250); }
+    const cur = !w.isDestroyed() && W.monitorOf(w);
+    slog('fallback setBounds ->', cur && cur.monitor);
+    return !!(cur && !cur.primary);
   }
-  if (w.isDestroyed()) return false;
-  const cur = W.monitorOf(w);
-  return !!(cur && cur.h === mon.h && !cur.primary);
+  const same = () => { const c = W.monitorOf(w); return !!(c && String(c.h) === String(mon.h)); };
+  for (let k = 0; k < 3; k++) {
+    if (w.isDestroyed()) return false;
+    W.setRect(w, mon.work);
+    await wait(300); // a DPI change of the move settles here
+    if (w.isDestroyed()) return false;
+    const r = W.getRect(w);
+    slog('try', k, 'rect', r, 'onMonitor', same());
+    if (same()) {
+      if (!r || r.x !== mon.work.x || r.y !== mon.work.y || r.width !== mon.work.width || r.height !== mon.work.height) {
+        W.setRect(w, mon.work); await wait(150);
+        slog('size fixed', W.getRect(w));
+      }
+      return true;
+    }
+  }
+  return false;
 }
 
 const displayOf = id => screen.getAllDisplays().find(d => d.id === id) || screen.getPrimaryDisplay();
@@ -243,7 +297,7 @@ function guard() {
   for (const e of [...wins.values()]) {
     if (e.primary || !e.ready || e.w.isDestroyed()) continue;
     const m = W.monitorOf(e.w);
-    if (m && m.primary) { failedDisplays.add(e.id); wins.delete(e.id); quitting = true; try { e.w.destroy(); } catch { /* */ } quitting = false; }
+    if (m && m.primary) { slog('window of display', e.id, 'drifted onto the primary screen'); placeFailed(e.id, e); }
   }
 }
 
