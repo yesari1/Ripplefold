@@ -144,23 +144,32 @@ function pushToBottom(win) {
  * Pencereye tıklanınca öne fırlamasın: WM_WINDOWPOSCHANGING sırasında Z sırasını en alta sabitler.
  * allowFront() true dönerse (kullanıcı tepsiden "öne getir" dediyse) dokunmaz.
  */
-function keepAtBottom(win, allowFront) {
+function keepAtBottom(win, allowFront, lockRect, onBlocked) {
   const a = load();
   if (!a) return;
-  const WM_WINDOWPOSCHANGING = 0x0046;
+  const WM_WINDOWPOSCHANGING = 0x0046, SWP_NOMOVE = 0x0002, SWP_NOSIZE = 0x0001;
   const buf = Buffer.alloc(40);
   win.hookWindowMessage(WM_WINDOWPOSCHANGING, (wParam, lParam) => {
     try {
-      if (allowFront()) return;
       const addr = Number(lParam.readBigUInt64LE(0));
       if (!addr) return;
       a.ReadMem(buf, addr, 40);
-      let flags = buf.readUInt32LE(32);
-      if (flags & SWP_NOZORDER) return;
-      buf.writeBigUInt64LE(BigInt(HWND_BOTTOM), 8); // hwndInsertAfter
-      flags |= SWP_NOOWNERZORDER;
-      buf.writeUInt32LE(flags >>> 0, 32);
-      a.WriteMem(addr, buf, 40);
+      let flags = buf.readUInt32LE(32), changed = false;
+      // a locked window (another monitor) stays exactly where it was put, whoever tries to move it
+      const r = lockRect && lockRect();
+      if (r) {
+        const x = buf.readInt32LE(16), y = buf.readInt32LE(20), cx = buf.readInt32LE(24), cy = buf.readInt32LE(28);
+        if (!(flags & SWP_NOMOVE) && (x !== r.x || y !== r.y)) { buf.writeInt32LE(r.x, 16); buf.writeInt32LE(r.y, 20); changed = true; }
+        if (!(flags & SWP_NOSIZE) && (cx !== r.width || cy !== r.height)) { buf.writeInt32LE(r.width, 24); buf.writeInt32LE(r.height, 28); changed = true; }
+        if (changed && onBlocked) try { onBlocked({ x, y, cx, cy, flags }); } catch { /* */ }
+      }
+      if (!allowFront() && !(flags & SWP_NOZORDER)) {
+        buf.writeBigUInt64LE(BigInt(HWND_BOTTOM), 8); // hwndInsertAfter
+        flags |= SWP_NOOWNERZORDER;
+        buf.writeUInt32LE(flags >>> 0, 32);
+        changed = true;
+      }
+      if (changed) a.WriteMem(addr, buf, 40);
     } catch (e) { /* sessiz */ }
   });
 }
