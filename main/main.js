@@ -158,6 +158,8 @@ function createWindow(d) {
   if (desktop) {
     w.on('minimize', () => { w.restore(); });
     w.on('blur', () => { allowFront = false; for (const x of allWins()) W.pushToBottom(x); });
+    // clicking the water activates the window; send it straight back under the other apps' windows
+    w.on('focus', () => { if (!allowFront) { W.pushToBottom(w); setTimeout(() => { if (!w.isDestroyed() && !allowFront) W.pushToBottom(w); }, 50); } });
   } else if (primary) w.maximize();
 
   const attach = () => {
@@ -268,11 +270,11 @@ async function placeSecondary(w, d) {
 
 /* z-order hook (stay at the bottom) and, for other monitors, the position lock */
 function hook(ent) {
-  if (ent.hooked) return;
+  // The WM_WINDOWPOSCHANGING hook that used to rewrite the z-order is gone: it rewrote the move flags
+  // too, which hid the windows every 1.5 s (the on/off flicker) and pushed the second screen's window
+  // to (0,0). Staying at the bottom is done with plain SetWindowPos(HWND_BOTTOM) calls instead.
   ent.hooked = true;
-  // log what Windows does to another monitor's window (moves, hides, state changes); first 40 only
-  const onMsg = ent.primary ? null : m => { if (((m.flags & 0x3) !== 0x3 || (m.flags & 0x8080)) && ent.blocked++ < 40) slog('poschanging', ent.id, m); };
-  W.keepAtBottom(ent.w, () => allowFront, onMsg);
+  W.pushToBottom(ent.w);
 }
 
 const displayOf = id => screen.getAllDisplays().find(d => d.id === id) || screen.getPrimaryDisplay();
