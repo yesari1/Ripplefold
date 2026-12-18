@@ -4,14 +4,12 @@ A different way to browse folders on Windows. Your desktop becomes a set of **dr
 
 It runs on top of your own wallpaper, uses the real Explorer icons and the real Recycle Bin, and works on every monitor.
 
-![Ripplefold on the desktop](docs/screenshots/Ripplefold-1-desktop.jpg)
-
 | | |
 |---|---|
-| ![A folder open, two other drops dimmed](docs/screenshots/Ripplefold-2-folder-and-drops.jpg) | ![Image previews](docs/screenshots/Ripplefold-3-screenshots-folder.jpg) |
-| Several drops at once: the one under the cursor is active, the others dim | Real thumbnails for pictures |
-| ![Right-click menu](docs/screenshots/Ripplefold-4-right-click-menu.jpg) | |
-| Round right-click menu (Shift + right-click for the Windows menu) | |
+| ![The desktop as a drop](docs/screenshots/Ripplefold-1-desktop.jpg) | ![A folder open, two other drops dimmed](docs/screenshots/Ripplefold-2-folder-and-drops.jpg) |
+| Your desktop as a drop | Several drops at once; the ones you are not using dim |
+| ![Image previews](docs/screenshots/Ripplefold-3-screenshots-folder.jpg) | ![Right-click menu](docs/screenshots/Ripplefold-4-right-click-menu.jpg) |
+| Real thumbnails for pictures | Round right-click menu (Shift + right-click for the Windows menu) |
 
 ## Download
 
