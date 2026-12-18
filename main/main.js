@@ -157,7 +157,12 @@ function createWindow(d) {
   });
   if (desktop) {
     w.on('minimize', () => { w.restore(); });
-    w.on('blur', () => { allowFront = false; for (const x of allWins()) W.pushToBottom(x); });
+    // back under the other apps once focus left Ripplefold entirely (not when it only moved to our other screen)
+    w.on('blur', () => setTimeout(() => {
+      const f = BrowserWindow.getFocusedWindow();
+      if (f && [...wins.values()].some(e => e.w === f)) return;
+      allowFront = false; for (const x of allWins()) W.pushToBottom(x);
+    }, 120));
     // clicking the water activates the window; send it straight back under the other apps' windows
     w.on('focus', () => { if (!allowFront) { W.pushToBottom(w); setTimeout(() => { if (!w.isDestroyed() && !allowFront) W.pushToBottom(w); }, 50); } });
   } else if (primary) w.maximize();
@@ -205,7 +210,7 @@ function slog(...m) {
   try {
     const f = path.join(app.getPath('userData'), 'screens.log');
     const line = new Date().toISOString() + ' ' + m.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') + '\n';
-    if (!slogStarted) { slogStarted = true; fs.writeFileSync(f, line); } else fs.appendFileSync(f, line);
+    if (!slogStarted) { slogStarted = true; try { fs.renameSync(f, f.replace(/\.log$/, '.prev.log')); } catch { /* */ } fs.writeFileSync(f, line); } else fs.appendFileSync(f, line);
   } catch { /* */ }
 }
 
@@ -360,7 +365,13 @@ function bringFront() {
   if (!S.enabled) { enable(); return; }
   const ws = allWins(); if (!ws.length) return;
   allowFront = true;
-  for (const w of ws) W.bringFront(w);
+  // raise every screen, but give focus only to the one under the cursor (focusing each in turn used to
+  // blur the others, which sent everything straight back down: "comes and goes at once")
+  const cur = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
+  const fw = (wins.get(cur) || {}).w;
+  for (const w of ws) W.bringFront(w, false);
+  const target = fw && !fw.isDestroyed() && ws.includes(fw) ? fw : ws[0];
+  target.focus();
 }
 
 function broadcast() {
