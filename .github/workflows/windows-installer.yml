@@ -27,7 +27,8 @@ jobs:
       - run: npm ci
       - name: Build the custom NSIS installer
         run: npm run dist
-      - shell: pwsh
+      - name: Test clean install, update, and uninstall
+        shell: pwsh
         run: |
           $version = node -p "require('./package.json').version"
           ./scripts/test-installer.ps1 -Setup "dist/Ripplefold-Setup-$version.exe"

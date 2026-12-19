@@ -86,7 +86,7 @@ FunctionEnd
 !macro RfPathChecks Prefix
 Function ${Prefix}RfCheckPath
   ; $R3 is the full path. Missing paths are safe; unexpected errors are not.
-  System::Call 'kernel32::GetFileAttributesW(w R3)i.R4 ?e'
+  System::Call 'kernel32::GetFileAttributesW(w r13) i .r14 ?e'
   Pop $R5
   IntCmp $R4 -1 rf_missing
   IntOp $R4 $R4 & 0x400
@@ -95,7 +95,7 @@ Function ${Prefix}RfCheckPath
   StrCmp $R5 2 rf_safe
   StrCmp $R5 3 rf_safe
   rf_bad:
-  SetErrorLevel 1
+  SetErrorLevel 11
   MessageBox MB_OK|MB_ICONSTOP "Ripplefold could not safely access $R3. No installation files were changed." /SD IDOK
   Abort
   rf_safe:
@@ -117,7 +117,7 @@ Function ${Prefix}RfCheckRoot
   StrCpy $R3 $R4
   Goto rf_checkparent
   rf_badroot:
-  SetErrorLevel 1
+  SetErrorLevel 12
   MessageBox MB_OK|MB_ICONSTOP "Choose a Ripplefold folder on a local drive, not the drive root." /SD IDOK
   Abort
   rf_rootdone:
@@ -136,7 +136,7 @@ FunctionEnd
   IfFileExists "$INSTDIR\${EXE}" 0 rf_new_install
   IfFileExists "$INSTDIR\Uninstall Ripplefold.exe" rf_destination_ok
   rf_new_install:
-  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR")i.r3'
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i .r3'
   IntCmp $3 -1 rf_destination_ok
   ClearErrors
   FindFirst $1 $2 "$INSTDIR\*"
@@ -155,7 +155,7 @@ FunctionEnd
     FindClose $1
     Goto rf_destination_ok
   rf_wrong_dir:
-    SetErrorLevel 1
+    SetErrorLevel 13
     MessageBox MB_OK|MB_ICONSTOP "For a new installation, choose an empty folder. For an update, use the existing Ripplefold folder." /SD IDOK
     Abort
   rf_destination_ok:
@@ -187,7 +187,7 @@ Section "Install"
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" "$0"
   Goto rf_install_done
   rf_write_failed:
-  SetErrorLevel 1
+  SetErrorLevel 14
   MessageBox MB_OK|MB_ICONSTOP "Ripplefold could not finish writing its installation files." /SD IDOK
   Abort
   rf_install_done:
@@ -200,7 +200,7 @@ Section "Uninstall"
   GetFullPathName $1 "$1"
   StrCmp $INSTDIR $1 rf_uninstall_expected_dir
   rf_uninstall_wrong_dir:
-    SetErrorLevel 1
+    SetErrorLevel 15
     MessageBox MB_OK|MB_ICONSTOP "This uninstaller is not in the registered Ripplefold folder." /SD IDOK
     Abort
   rf_uninstall_expected_dir:
@@ -220,7 +220,7 @@ Section "Uninstall"
   Call un.RfShowIcons
   Goto rf_uninstall_done
   rf_files_remain:
-    SetErrorLevel 1
+    SetErrorLevel 16
     MessageBox MB_OK|MB_ICONSTOP "Some Ripplefold files could not be removed. Close Ripplefold and try again." /SD IDOK
     Abort
   rf_uninstall_done:

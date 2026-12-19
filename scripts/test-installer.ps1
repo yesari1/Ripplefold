@@ -30,7 +30,7 @@ try {
   Set-Content -LiteralPath (Join-Path $legacy.FullName 'keep.txt') -Value 'keep old'
   $shared = New-Item -ItemType Directory -Path (Join-Path $root 'shared')
   Set-Content -LiteralPath (Join-Path $shared.FullName 'keep.txt') -Value 'keep shared'
-  Invoke-Installer $Setup "/S /D=$($shared.FullName)" 1
+  Invoke-Installer $Setup "/S /D=$($shared.FullName)" 13
   Assert-File (Join-Path $shared.FullName 'keep.txt') 'keep shared'
   if (Test-Path (Join-Path $shared.FullName 'Ripplefold.exe')) { throw 'Installed in a non-empty folder.' }
 
