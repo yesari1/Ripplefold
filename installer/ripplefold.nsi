@@ -102,7 +102,15 @@ Function ${Prefix}RfCheckPath
 FunctionEnd
 
 Function ${Prefix}RfCheckRoot
-  GetFullPathName $INSTDIR "$INSTDIR"
+  ; The NSIS instruction requires an existing path; the Win32 API also
+  ; canonicalizes a not-yet-created installation directory.
+  StrCpy $R3 $INSTDIR
+  StrCpy $R4 $R3 2 1
+  StrCmp $R4 ":\\" 0 rf_badroot
+  System::Call 'kernel32::GetFullPathNameW(w r13, i ${NSIS_MAX_STRLEN}, w .r14, p 0) i .r15'
+  IntCmp $R5 0 rf_badroot rf_badroot
+  IntCmp $R5 ${NSIS_MAX_STRLEN} rf_badroot 0 rf_badroot
+  StrCpy $INSTDIR $R4
   StrCpy $R3 $INSTDIR
   StrCpy $R4 $R3 2 1
   StrCmp $R4 ":\" 0 rf_badroot
