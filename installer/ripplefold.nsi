@@ -106,7 +106,7 @@ Function ${Prefix}RfCheckRoot
   ; canonicalizes a not-yet-created installation directory.
   StrCpy $R3 $INSTDIR
   StrCpy $R4 $R3 2 1
-  StrCmp $R4 ":\\" 0 rf_badroot
+  StrCmp $R4 ":\" 0 rf_badroot
   System::Call 'kernel32::GetFullPathNameW(w r13, i ${NSIS_MAX_STRLEN}, w .r14, p 0) i .r15'
   IntCmp $R5 0 rf_badroot rf_badroot
   IntCmp $R5 ${NSIS_MAX_STRLEN} rf_badroot 0 rf_badroot
