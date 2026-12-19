@@ -24,5 +24,10 @@ let n = findNsis();
 if (!n) { console.log('Downloading NSIS…'); try { run('npx', ['electron-builder', '--win', 'nsis', '--x64', '--prepackaged', 'dist/win-unpacked']); } catch { /* yalnızca indirmek için */ } n = findNsis(); }
 if (!n) { console.error('makensis not found'); process.exit(1); }
 if (process.platform !== 'win32') { try { fs.chmodSync(n.exe, 0o755); } catch { /* */ } }
+// Compile the removal list from the exact tree shipped in this installer.
+require('./installer-inventory').writeInventory(
+  path.join(root, 'dist', 'win-unpacked'),
+  path.join(root, 'dist', 'ripplefold-inventory.nsh')
+);
 run(n.exe, ['-V2', '-INPUTCHARSET', 'UTF8', `-DVERSION=${pkg.version}`, path.join('installer', 'ripplefold.nsi')], { env: Object.assign({}, process.env, { NSISDIR: n.dir }) });
 console.log(`\nReady: dist/Ripplefold-Setup-${pkg.version}.exe`);

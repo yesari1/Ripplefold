@@ -62,7 +62,7 @@ Get `Ripplefold-Setup-<version>.exe` from [Releases](../../releases/latest) and 
 
 - Click the Ripplefold icon next to the clock and untick **Ripplefold on**, or
 - open any drop → gear (top right) → **Turn off Ripplefold**.
-- To remove it: Windows Settings → Apps → Ripplefold.
+- To remove it: Windows Settings → Apps → Ripplefold. If you installed v0.4.11 into a folder containing other files, run the fixed installer into the same location before uninstalling; do not use the original v0.4.11 uninstaller there. The fixed uninstaller keeps app settings and files that were not in its package. It does not run the old Su Masaüstü uninstaller.
 
 The gear menu also has **Start with Windows**. *This PC* on the Desktop drop lists all your drives.
 
@@ -97,7 +97,7 @@ npm run dist       # build dist/Ripplefold-Setup-<version>.exe (electron-builder
 | `main/fsbridge.js` | Real file operations: list, move, copy, Recycle Bin (`$Recycle.Bin\<SID>\$I…`), shortcuts, zip, search, watch |
 | `main/preload.js` | `window.su` bridge |
 | `renderer/` | The water UI |
-| `installer/ripplefold.nsi` | NSIS installer (restores icons on uninstall, removes the old "Su Masaüstü" build) |
+| `installer/ripplefold.nsi` | NSIS installer (restores icons and removes only bundled files on uninstall) |
 
 State lives in `%APPDATA%\Ripplefold\state.json`.
 

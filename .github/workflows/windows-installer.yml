@@ -1,0 +1,62 @@
+name: Windows installer
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/windows-installer.yml']
+  pull_request:
+    paths:
+      - 'installer/**'
+      - 'scripts/**'
+      - 'package*.json'
+      - '.github/workflows/windows-installer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run dist
+      - shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          ./scripts/test-installer.ps1 -Setup "dist/Ripplefold-Setup-$version.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ripplefold-Windows-Setup
+          path: dist/Ripplefold-Setup-*.exe
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ripplefold-Windows-Setup
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          asset=dist/Ripplefold-Setup-0.4.12.exe
+          test -f "$asset"
+          sha256sum "$asset" | sed 's|  dist/|  |' > dist/SHA256SUMS.txt
+          cat > release-notes.md <<'NOTES'
+          Fixes the Windows uninstaller: it now removes only bundled Ripplefold files and leaves unrelated files and user settings in place. Setup no longer invokes or removes the old Su Masaüstü installation.
+
+          If you use Ripplefold v0.4.11, run this installer into the same location to replace the old uninstaller. Do not run the v0.4.11 uninstaller first.
+          NOTES
+          gh release create v0.4.12 "$asset" dist/SHA256SUMS.txt --target "$GITHUB_SHA" --title "Ripplefold 0.4.12" --notes-file release-notes.md --latest

@@ -4,6 +4,7 @@ Unicode true
 ManifestDPIAware true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "..\dist\ripplefold-inventory.nsh"
 
 !ifndef VERSION
   !define VERSION "0.2.0"
@@ -11,7 +12,6 @@ ManifestDPIAware true
 !define APPNAME "Ripplefold"
 !define EXE "Ripplefold.exe"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ripplefold"
-!define OLDKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SuMasaustu"
 !define SRC "..\dist\win-unpacked"
 
 Name "${APPNAME}"
@@ -72,43 +72,106 @@ Function ${UN}RfShowIcons
   done:
 FunctionEnd
 !macroend
-!insertmacro RfShowIcons ""
 !insertmacro RfShowIcons "un."
 
 !macro RfStopApp
   ; close it if running (the watchdog brings the icons back right away)
   nsExec::Exec 'taskkill /IM "${EXE}" /F'
   Pop $0
-  nsExec::Exec 'taskkill /IM "SuMasaustu.exe" /F'
-  Pop $0
   Sleep 1500
 !macroend
 
-; The earlier build was called "Su Masaüstü": remove it quietly (its files and settings only)
-Function RemoveOldBuild
-  ClearErrors
-  ReadRegStr $R0 HKCU "${OLDKEY}" "InstallLocation"
-  IfErrors noold
-  StrCmp $R0 "" noold
-  IfFileExists "$R0\Kaldir.exe" 0 +3
-    ExecWait '"$R0\Kaldir.exe" /S _?=$R0'
-    Delete "$R0\Kaldir.exe"
-  RMDir /r "$R0"
-  noold:
-  DeleteRegKey HKCU "${OLDKEY}"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "SuMasaustu"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "SuMasaustu"
-  Delete "$SMPROGRAMS\Su Masaüstü.lnk"
-  RMDir /r "$APPDATA\Su Masaüstü"
-  Call RfShowIcons
+; Do not run the Su Masaüstü uninstaller or delete its directory or settings.
+; Both install and uninstall refuse reparse points in the paths they touch.
+!macro RfPathChecks Prefix
+Function ${Prefix}RfCheckPath
+  ; $R3 is the full path. Missing paths are safe; unexpected errors are not.
+  System::Call 'kernel32::GetFileAttributesW(w R3)i.R4 ?e'
+  Pop $R5
+  IntCmp $R4 -1 rf_missing
+  IntOp $R4 $R4 & 0x400
+  IntCmp $R4 0 rf_safe rf_bad rf_bad
+  rf_missing:
+  StrCmp $R5 2 rf_safe
+  StrCmp $R5 3 rf_safe
+  rf_bad:
+  SetErrorLevel 1
+  MessageBox MB_OK|MB_ICONSTOP "Ripplefold could not safely access $R3. No installation files were changed." /SD IDOK
+  Abort
+  rf_safe:
 FunctionEnd
 
+Function ${Prefix}RfCheckRoot
+  GetFullPathName $INSTDIR "$INSTDIR"
+  StrCpy $R3 $INSTDIR
+  StrCpy $R4 $R3 2 1
+  StrCmp $R4 ":\" 0 rf_badroot
+  StrLen $R4 $R3
+  IntCmp $R4 3 rf_badroot rf_badroot rf_checkparent
+  rf_checkparent:
+  Call ${Prefix}RfCheckPath
+  ${GetParent} "$R3" $R4
+  StrLen $R5 $R4
+  IntCmp $R5 3 rf_rootdone rf_rootdone
+  StrCmp $R4 $R3 rf_rootdone
+  StrCpy $R3 $R4
+  Goto rf_checkparent
+  rf_badroot:
+  SetErrorLevel 1
+  MessageBox MB_OK|MB_ICONSTOP "Choose a Ripplefold folder on a local drive, not the drive root." /SD IDOK
+  Abort
+  rf_rootdone:
+FunctionEnd
+!macroend
+!insertmacro RfPathChecks ""
+!insertmacro RfPathChecks "un."
+
+!macro RfValidateDestination
+  ; A previous Ripplefold install must be repaired at the same location so
+  ; its old uninstaller is replaced. New installs may only use empty folders.
+  ReadRegStr $1 HKCU "${UNKEY}" "InstallLocation"
+  StrCmp $1 "" rf_new_install
+  GetFullPathName $1 "$1"
+  StrCmp $INSTDIR $1 0 rf_wrong_dir
+  IfFileExists "$INSTDIR\${EXE}" 0 rf_new_install
+  IfFileExists "$INSTDIR\Uninstall Ripplefold.exe" rf_destination_ok
+  rf_new_install:
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR")i.r3'
+  IntCmp $3 -1 rf_destination_ok
+  ClearErrors
+  FindFirst $1 $2 "$INSTDIR\*"
+  IfErrors rf_wrong_dir
+  rf_dir_next:
+    StrCmp $2 "" rf_close_dir
+    StrCmp $2 "." rf_scan_next
+    StrCmp $2 ".." rf_scan_next
+    FindClose $1
+    Goto rf_wrong_dir
+  rf_scan_next:
+    FindNext $1 $2
+    IfErrors rf_close_dir
+    Goto rf_dir_next
+  rf_close_dir:
+    FindClose $1
+    Goto rf_destination_ok
+  rf_wrong_dir:
+    SetErrorLevel 1
+    MessageBox MB_OK|MB_ICONSTOP "For a new installation, choose an empty folder. For an update, use the existing Ripplefold folder." /SD IDOK
+    Abort
+  rf_destination_ok:
+!macroend
+
 Section "Install"
+  Call RfCheckRoot
+  !insertmacro RfValidateDestination
+  !insertmacro RfCheckInventory ""
   !insertmacro RfStopApp
-  Call RemoveOldBuild
   SetOutPath "$INSTDIR"
-  File /r "${SRC}\*.*"
+  ClearErrors
   WriteUninstaller "$INSTDIR\Uninstall Ripplefold.exe"
+  IfErrors rf_write_failed
+  File /r "${SRC}\*.*"
+  IfErrors rf_write_failed
   CreateShortCut "$SMPROGRAMS\Ripplefold.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "Ripplefold"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
@@ -122,18 +185,43 @@ Section "Install"
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" "$0"
+  Goto rf_install_done
+  rf_write_failed:
+  SetErrorLevel 1
+  MessageBox MB_OK|MB_ICONSTOP "Ripplefold could not finish writing its installation files." /SD IDOK
+  Abort
+  rf_install_done:
 SectionEnd
 
 Section "Uninstall"
+  Call un.RfCheckRoot
+  ReadRegStr $1 HKCU "${UNKEY}" "InstallLocation"
+  StrCmp $1 "" rf_uninstall_wrong_dir
+  GetFullPathName $1 "$1"
+  StrCmp $INSTDIR $1 rf_uninstall_expected_dir
+  rf_uninstall_wrong_dir:
+    SetErrorLevel 1
+    MessageBox MB_OK|MB_ICONSTOP "This uninstaller is not in the registered Ripplefold folder." /SD IDOK
+    Abort
+  rf_uninstall_expected_dir:
+  !insertmacro RfCheckInventory "un."
   !insertmacro RfStopApp
   Call un.RfShowIcons
-  ; "Start with Windows" entry
+  SetOutPath "$TEMP"
+  !insertmacro RfDeleteInventory
+  !insertmacro RfVerifyRemoval
+  ; Preserve user settings and any unrecognized files (including legacy data).
+  Delete "$INSTDIR\Uninstall Ripplefold.exe"
+  RMDir "$INSTDIR"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Ripplefold"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Ripplefold"
   Delete "$SMPROGRAMS\Ripplefold.lnk"
-  RMDir /r "$INSTDIR"
-  ; the app's own settings (state.json, sort orders). Files on the desktop are never touched.
-  RMDir /r "$APPDATA\Ripplefold"
   DeleteRegKey HKCU "${UNKEY}"
   Call un.RfShowIcons
+  Goto rf_uninstall_done
+  rf_files_remain:
+    SetErrorLevel 1
+    MessageBox MB_OK|MB_ICONSTOP "Some Ripplefold files could not be removed. Close Ripplefold and try again." /SD IDOK
+    Abort
+  rf_uninstall_done:
 SectionEnd
