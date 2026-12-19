@@ -6,6 +6,7 @@ $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ripplefo
 $legacyKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SuMasaustu'
 
 function Invoke-Installer([string]$File, [string]$Arguments, [int]$Expected) {
+  Write-Host "Running $File $Arguments (expect $Expected)"
   $p = Start-Process -FilePath $File -ArgumentList $Arguments -Wait -PassThru
   if ($p.ExitCode -ne $Expected) {
     throw "Expected exit $Expected, got $($p.ExitCode): $Arguments"
@@ -22,8 +23,9 @@ if ((Test-Path $uninstall) -or (Test-Path $legacyKey)) {
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
   $legacy = New-Item -ItemType Directory -Path (Join-Path $root 'old')
-  New-Item -Path $legacyKey | Out-Null
-  New-ItemProperty -Path $legacyKey -Name InstallLocation -Value $legacy.FullName | Out-Null
+  # Unlike the PowerShell registry provider, CreateSubKey creates missing parents.
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($legacyKey.Substring(6))
+  try { $key.SetValue('InstallLocation', $legacy.FullName) } finally { $key.Dispose() }
   Set-Content -LiteralPath (Join-Path $legacy.FullName 'Kaldir.exe') -Value 'legacy'
   Set-Content -LiteralPath (Join-Path $legacy.FullName 'keep.txt') -Value 'keep old'
   $shared = New-Item -ItemType Directory -Path (Join-Path $root 'shared')

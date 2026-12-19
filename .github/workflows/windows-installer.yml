@@ -25,7 +25,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm run dist
+      - name: Build the custom NSIS installer
+        run: npm run dist
       - shell: pwsh
         run: |
           $version = node -p "require('./package.json').version"
